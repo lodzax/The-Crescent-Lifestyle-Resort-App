@@ -1,0 +1,6 @@
+{
+  "name": "The Crescent Lifestyle Resort ERP",
+  "description": "Comprehensive ERP for managing inventory, POS, accommodation & event bookings, scheduling, billing, multi-currency, role access and live analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
