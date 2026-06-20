@@ -8,6 +8,7 @@ import {
   Wifi, 
   WifiOff, 
   ShieldAlert, 
+  AlertTriangle,
   RefreshCw,
   X,
   Mail,
@@ -101,6 +102,7 @@ export default function App() {
   // Messages log feed
   const [systemLogs, setSystemLogs] = useState<string[]>([]);
   const [showInboxes, setShowInboxes] = useState<boolean>(false);
+  const [showLowStockBox, setShowLowStockBox] = useState<boolean>(false);
 
   // Load from local storage if available for persistence
   useEffect(() => {
@@ -616,6 +618,88 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Critical Low-Stock Alerts Drawer */}
+      <AnimatePresence>
+        {showLowStockBox && (
+          <motion.div 
+            initial={{ x: 320, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: 320, opacity: 0 }}
+            className="fixed right-0 top-0 bottom-0 w-80 sm:w-96 bg-white shadow-2xl border-l border-slate-200 z-40 p-5 flex flex-col justify-between"
+          >
+            <div className="space-y-4 flex-1 overflow-y-auto">
+              {/* Header */}
+              <div className="flex justify-between items-center border-b pb-3">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-rose-600 animate-pulse" />
+                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Low-Stock Active Alerts</h3>
+                </div>
+                <button 
+                  onClick={() => setShowLowStockBox(false)}
+                  className="p-1 rounded text-slate-400 hover:bg-slate-50 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {inventory.filter(item => item.stock <= item.minStockLevel).length === 0 ? (
+                <div className="py-24 text-center text-slate-450 font-sans">
+                  <CheckCircle className="h-10 w-10 text-emerald-500 mx-auto mb-2" />
+                  <p className="text-xs font-bold text-slate-800">All inventory floors stable.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">Every active division is stocked above defined minimum safety thresholds.</p>
+                </div>
+              ) : (
+                <div className="space-y-3 font-mono">
+                  {inventory.filter(item => item.stock <= item.minStockLevel).map(item => (
+                    <div key={item.id} className="p-3 bg-rose-50/40 border border-rose-100 rounded text-xs space-y-2 text-left">
+                      <div className="flex justify-between items-start">
+                        <span className="text-[9px] font-mono bg-rose-100 text-rose-800 font-bold px-1.5 py-0.5 rounded uppercase">
+                          {item.department} ALERT
+                        </span>
+                        <span className="text-[8.5px] text-slate-450 font-mono">ID: {item.sku}</span>
+                      </div>
+                      
+                      <div>
+                        <strong className="text-slate-900 text-[11px] block text-left">{item.name}</strong>
+                        <div className="text-[10px] text-slate-655 mt-1 space-y-0.5 leading-snug">
+                          <div>Current: <strong className="text-rose-600">{item.stock} {item.unit}</strong></div>
+                          <div>Safety Limit: <strong className="text-slate-705">{item.minStockLevel} {item.unit}</strong></div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 pt-2 border-t border-rose-100/60 justify-between">
+                        <button
+                          onClick={() => {
+                            handleUpdateStock(item.id, 10);
+                            appendLog(`Top-up (Alert Rail): Augmented ${item.name} stock level (+10 ${item.unit}).`);
+                          }}
+                          className="bg-slate-900 hover:bg-slate-800 text-white text-[9.5px] font-bold py-1 px-2.5 rounded transition-all cursor-pointer leading-none"
+                        >
+                          Bulk Intake +10
+                        </button>
+                        <button
+                          onClick={() => {
+                            setShowLowStockBox(false);
+                            navigateToTab('inventory');
+                          }}
+                          className="border border-slate-205 text-slate-600 hover:bg-slate-50 text-[9.5px] font-bold py-1 px-2 rounded transition-all cursor-pointer leading-none"
+                        >
+                          Locate SKU
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t text-center text-[9px] text-slate-400 font-mono">
+              The Crescent Supply-Chains Alert v2.1
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Staff Accessibility & User Settings Panel Drawer */}
       <AnimatePresence>
         {showSettings && (
@@ -840,6 +924,26 @@ export default function App() {
 
               <div className="h-6 w-[1px] bg-slate-200"></div>
 
+              {/* Low Stock Notification Badge Trigger */}
+              <button 
+                onClick={() => setShowLowStockBox(!showLowStockBox)}
+                className={`p-1.5 px-2 relative transition-all duration-300 cursor-pointer rounded flex items-center justify-center gap-1.5 ${
+                  inventory.filter(item => item.stock <= item.minStockLevel).length > 0 
+                  ? 'text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/50 animate-pulse' 
+                  : 'text-slate-400 hover:text-teal-600 hover:bg-slate-50'
+                }`}
+                title="Critical Supply Checkups"
+              >
+                <AlertTriangle className={`h-4 w-4 ${inventory.filter(item => item.stock <= item.minStockLevel).length > 0 ? 'text-rose-650' : ''}`} />
+                {inventory.filter(item => item.stock <= item.minStockLevel).length > 0 && (
+                  <span className="text-[9.5px] font-mono font-bold bg-rose-600 text-white px-1.5 py-0.2 rounded-full leading-tight">
+                    {inventory.filter(item => item.stock <= item.minStockLevel).length}
+                  </span>
+                )}
+              </button>
+
+              <div className="h-6 w-[1px] bg-slate-200"></div>
+
               {/* Settings / Interface Preferences Toggle */}
               <button 
                 onClick={() => setShowSettings(!showSettings)}
@@ -927,6 +1031,7 @@ export default function App() {
                 {currentTab === 'inventory' && (
                   <Inventory 
                     inventory={inventory}
+                    orders={orders}
                     role={currentRole}
                     onUpdateStock={handleUpdateStock}
                     onAddInventoryItem={handleAddInventoryItem}
