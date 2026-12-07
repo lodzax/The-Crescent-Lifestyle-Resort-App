@@ -13,7 +13,7 @@ import {
   CheckCircle2,
   X,
   CreditCard,
-  QrCode,
+  Receipt as ReceiptIcon,
   ShieldCheck,
   Search,
   Filter,
@@ -22,9 +22,13 @@ import {
 } from 'lucide-react';
 import Pagination, { usePagination } from './Pagination';
 import { GuestBooking, POSOrder, BillingInvoice, CurrencyType, OperationalRole, POSItem } from '../types';
-import { CURRIC_RATES, convertCurrency } from '../data';
+import { currencyRates } from '../data';
+import { effectiveVatRate, vatIncluded } from '../vat';
+import CompanyDetails from './CompanyDetails';
+import { CompanySettings } from '../company';
 
 interface GuestLedgerProps {
+  company: CompanySettings;
   bookings: GuestBooking[];
   orders: POSOrder[];
   invoices: BillingInvoice[];
@@ -35,7 +39,7 @@ interface GuestLedgerProps {
   onAddMessage: (msg: string) => void;
 }
 
-export default function GuestLedger({
+export default function GuestLedger({ company,
   bookings,
   orders,
   invoices,
@@ -45,6 +49,19 @@ export default function GuestLedger({
   onSettleWholeFolio,
   onAddMessage
 }: GuestLedgerProps) {
+  const rates = currencyRates(company);
+
+  // Each charge keeps the VAT rate it was recorded at
+  const folioTax = (booking: GuestBooking) => {
+    const charges = [
+      { amount: booking.totalPriceUSD, rate: booking.vatRate ?? effectiveVatRate(company) },
+      ...orders.filter(o => o.guestBookingId === booking.id).map(o => ({ amount: o.totalPriceUSD, rate: o.vatRate ?? effectiveVatRate(company) })),
+    ];
+    const gross = charges.reduce((sum, c) => sum + c.amount, 0);
+    const vat = charges.reduce((sum, c) => sum + vatIncluded(c.amount, c.rate), 0);
+    const mixed = charges.some(c => c.rate !== charges[0].rate);
+    return { gross, vat, vatable: gross - vat, label: mixed ? 'mixed rates' : `${charges[0].rate}%` };
+  };
   // Search and filter state
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('All');
@@ -55,7 +72,7 @@ export default function GuestLedger({
   // Selected guest for breakdown detail
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
 
-  // Fiscal Receipt and Invoice viewer modals
+  // Receipt and invoice viewer modals
   const [fiscalReceiptBooking, setFiscalReceiptBooking] = useState<GuestBooking | null>(null);
   const [fiscalInvoiceBooking, setFiscalInvoiceBooking] = useState<GuestBooking | null>(null);
   const [fiscalInvoiceSettleMethod, setFiscalInvoiceSettleMethod] = useState<'Cash' | 'Card' | 'Bank Transfer' | 'Mobile Pay'>('Card');
@@ -63,18 +80,6 @@ export default function GuestLedger({
 
   // Direct quick settlement interactive drawer
   const [settlementBookingId, setSettlementBookingId] = useState<string | null>(null);
-
-  // Generate unique virtual fiscal signatures
-  const generateFiscalCode = (pref: string, id: string) => {
-    let hash = 0;
-    const str = `${pref}-${id}-${new Date().toISOString().slice(0, 10)}`;
-    for (let i = 0; i < str.length; i++) {
-      hash = (hash << 5) - hash + str.charCodeAt(i);
-      hash |= 0;
-    }
-    const hex = Math.abs(hash).toString(16).toUpperCase().padStart(8, '0');
-    return `${pref}-${hex}-${Math.floor(100 + Math.random() * 900)}`;
-  };
 
   // Compile guest statistics
   const metrics = useMemo(() => {
@@ -156,9 +161,11 @@ export default function GuestLedger({
   // Settle individual guest folio
   const handleExecuteFolioSettlement = (bookingId: string) => {
     onSettleWholeFolio(bookingId, fiscalInvoiceSettleMethod, fiscalInvoiceSettleCurrency);
-    onAddMessage(`Folio for reservation ${bookingId} fully settled and fiscalized invoice generated.`);
+    onAddMessage(`Folio for reservation ${bookingId} fully settled.`);
     setSettlementBookingId(null);
   };
+
+  const showInvoiceVat = !!fiscalInvoiceBooking && folioTax(fiscalInvoiceBooking).vat > 0;
 
   return (
     <div className="space-y-4 font-sans text-slate-800">
@@ -167,11 +174,7 @@ export default function GuestLedger({
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 p-5 rounded-2xl bg-gradient-to-r from-brand-900 via-brand-800 to-brand-700 border-b-4 border-gold-300 text-white shadow-lg">
         <div>
           <h2 className="text-xl font-bold text-white">Guest Folio & Suite Ledger</h2>
-          <p className="text-sm text-white/85">Real-time room accommodations, restaurant folio postings, and virtual ETR audit synchronization</p>
-        </div>
-        <div className="bg-white/20 text-white text-[11px] px-2 py-1 rounded-lg font-bold  flex items-center gap-1">
-          <ShieldCheck className="h-3.5 w-3.5 text-white" />
-          ETR INTERNAL DEVICE: ONLINE - ACTIVE (#CR-ESD-991A)
+          <p className="text-sm text-white/85">Real-time room accommodations, restaurant folio postings</p>
         </div>
       </div>
 
@@ -181,7 +184,7 @@ export default function GuestLedger({
           { label: 'In-house guests', value: String(metrics.activeCheckIns), hint: 'Confirmed check-ins', icon: <Users className="h-4 w-4" />, tone: 'from-brand-800 to-brand-600 text-white' },
           { label: 'Collected', value: `$${metrics.totalCollectedUSD.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, hint: 'Settled on in-house folios', icon: <CheckCircle2 className="h-4 w-4" />, tone: 'from-emerald-700 to-emerald-500 text-white' },
           { label: 'Outstanding', value: `$${metrics.outstandingFolioUSD.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, hint: `${payCounts.Unpaid + payCounts.Partial} folios with a balance`, icon: <DollarSign className="h-4 w-4" />, tone: 'from-gold-500 to-gold-300 text-brand-900' },
-          { label: 'Fully paid folios', value: `${payCounts.Paid}/${payCounts.All}`, hint: 'Cleared and fiscalized', icon: <ShieldCheck className="h-4 w-4" />, tone: 'from-brand-900 to-brand-700 text-gold-100' },
+          { label: 'Fully paid folios', value: `${payCounts.Paid}/${payCounts.All}`, hint: 'Cleared in full', icon: <ShieldCheck className="h-4 w-4" />, tone: 'from-brand-900 to-brand-700 text-gold-100' },
         ]).map(k => (
           <div key={k.label} className={`rounded-2xl p-4 bg-gradient-to-br ${k.tone} shadow-md`}>
             <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wide opacity-90">
@@ -351,7 +354,7 @@ export default function GuestLedger({
             <div className="py-12 text-center text-slate-400 border border-dashed border-slate-205 rounded-sm">
               <Bookmark className="h-8 w-8 text-slate-200 mx-auto mb-2" />
               <p className="text-xs font-bold text-slate-500">Pick a Resident</p>
-              <p className="text-xs text-slate-450 px-4 mt-1">Select a guest row from the resident index on the left to review itemized charges and trigger fiscalized billing modules.</p>
+              <p className="text-xs text-slate-450 px-4 mt-1">Select a guest row from the resident index on the left to review itemized charges and print receipts and invoices.</p>
             </div>
           ) : (
             (() => {
@@ -436,34 +439,34 @@ export default function GuestLedger({
 
                   {/* Actions matrix */}
                   <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                    <h4 className="text-[11px] font-bold text-slate-450 block">Fiscal Command Actions</h4>
+                    <h4 className="text-[11px] font-bold text-slate-450 block">Billing Documents</h4>
                     
                     <div className="grid grid-cols-2 gap-2">
                       
-                      {/* View Fiscal ETR Receipt */}
+                      {/* View receipt */}
                       <button
                         onClick={() => {
                           setFiscalReceiptBooking(booking);
-                          onAddMessage(`Triggered on-screen ETR POS Fiscalized Cash Receipt viewer for ${booking.guestName}.`);
+                          onAddMessage(`Opened receipt for ${booking.guestName}.`);
                         }}
                         className="p-2 border border-slate-205 bg-slate-50 font-bold hover:bg-slate-100 rounded-lg text-xs flex items-center justify-center gap-1 text-slate-800"
-                        title="Thermal ETR receipt printer signature"
+                        title="Thermal receipt"
                       >
-                        <QrCode className="h-3.5 w-3.5 text-slate-600" />
+                        <ReceiptIcon className="h-3.5 w-3.5 text-slate-600" />
                         POS Receipt
                       </button>
 
-                      {/* Generate Fiscal A4 Invoice */}
+                      {/* View A4 invoice */}
                       <button
                         onClick={() => {
                           setFiscalInvoiceBooking(booking);
-                          onAddMessage(`Triggered on-screen A4 Digital Fiscalized Invoice printer module for ${booking.guestName}.`);
+                          onAddMessage(`Opened tax invoice for ${booking.guestName}.`);
                         }}
                         className="p-2 border border-slate-205 bg-slate-50 font-bold hover:bg-slate-100 rounded-lg text-xs flex items-center justify-center gap-1 text-slate-800"
-                        title="Official corporate tax invoice print"
+                        title="Tax invoice"
                       >
                         <FileText className="h-3.5 w-3.5 text-slate-600" />
-                        Fiscal Invoice
+                        Tax Invoice
                       </button>
 
                     </div>
@@ -553,7 +556,7 @@ export default function GuestLedger({
                         onChange={e => setFiscalInvoiceSettleCurrency(e.target.value as any)}
                         className="w-full text-xs p-1.5 rounded-lg border border-slate-250 bg-white"
                       >
-                        {CURRIC_RATES.map(rate => (
+                        {rates.map(rate => (
                           <option key={rate.code} value={rate.code}>
                             {rate.code} ({rate.name}) - rate: {rate.rate}
                           </option>
@@ -566,7 +569,7 @@ export default function GuestLedger({
                     onClick={() => handleExecuteFolioSettlement(bMatch.id)}
                     className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg mt-2"
                   >
-                    Confirm Settle & Validate Stamp
+                    Confirm Settlement
                   </button>
                 </div>
               );
@@ -575,7 +578,7 @@ export default function GuestLedger({
         </div>
       )}
 
-      {/* POS THERMAL FISCALIZED RECEIPT MODAL */}
+      {/* POS THERMAL RECEIPT MODAL */}
       {fiscalReceiptBooking && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 overflow-y-auto">
           <div className="bg-white text-slate-900 border border-slate-205 rounded-lg p-5 w-full max-w-sm text-xs shadow-2xl relative space-y-4" style={{ fontFamily: 'monospace' }}>
@@ -584,18 +587,17 @@ export default function GuestLedger({
             <div className="text-center space-y-1 border-b border-dashed border-slate-350 pb-3">
               <div className="flex items-center justify-center gap-1.5 font-sans font-extrabold text-xs">
                 <Building2 className="h-4 w-4 text-emerald-650" />
-                THE CRESCENT RESORT
+                {company.name.toUpperCase()}
               </div>
-              <p className="text-xs text-slate-500 font-bold">POINT OF SALE FISCAL CASH RECEIPT</p>
-              <p className="text-[11px] text-slate-400">P.O.BOX 101844-00100, NAIVASHA, KENYA</p>
-              <p className="text-[11px] text-slate-400">PIN: P051515281K | TEL: +254 750 099 220</p>
+              <p className="text-xs text-slate-500 font-bold">SALES RECEIPT</p>
+              <CompanyDetails company={company} className="text-[11px] text-slate-400 break-words" />
             </div>
 
             {/* Receipt metadata logs */}
             <div className="space-y-1 text-[11px]">
               <div className="flex justify-between">
                 <span>RECEIPT NO:</span>
-                <span className="font-bold">#POS-{generateFiscalCode('REC', fiscalReceiptBooking.id).slice(4)}</span>
+                <span className="font-bold">#{fiscalReceiptBooking.id}</span>
               </div>
               <div className="flex justify-between">
                 <span>DATE/TIME:</span>
@@ -650,50 +652,35 @@ export default function GuestLedger({
             {/* Calculations totals block */}
             <div className="space-y-1 text-[13px]">
               {(() => {
-                const linked = orders.filter(o => o.guestBookingId === fiscalReceiptBooking.id);
-                const posSum = linked.reduce((sum, o) => sum + o.totalPriceUSD, 0);
-                const gross = fiscalReceiptBooking.totalPriceUSD + posSum;
-                const vatable = gross / 1.16;
-                const vat = gross - vatable;
+                const { gross, vat, vatable, label } = folioTax(fiscalReceiptBooking);
 
                 return (
                   <>
+                    {vat > 0 && (<>
                     <div className="flex justify-between">
                       <span>VAT EXEMPT BASE:</span>
                       <span>$0.00</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>VATABLE BASE (16.0%):</span>
+                      <span>VATABLE BASE ({label}):</span>
                       <span>${vatable.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>VAT TAX (16.0%):</span>
+                      <span>VAT TAX ({label}):</span>
                       <span>${vat.toFixed(2)}</span>
                     </div>
+                    </>)}
                     <div className="flex justify-between border-t border-double pt-1.5 font-bold text-xs">
-                      <span>NET FISCAL TOTAL:</span>
+                      <span>NET TOTAL:</span>
                       <span>${gross.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between text-xs text-emerald-800 font-bold">
-                      <span>SETTLED IN HANDS:</span>
-                      <span>${(fiscalReceiptBooking.payoutAmount || gross).toFixed(2)} CASH/CARD</span>
+                      <span>AMOUNT PAID:</span>
+                      <span>${(fiscalReceiptBooking.payoutAmount || 0).toFixed(2)}</span>
                     </div>
                   </>
                 );
               })()}
-            </div>
-
-            {/* Fiscal ESD signatures stamp box */}
-            <div className="p-2 border border-slate-300 rounded-lg space-y-1.5 text-center text-[11px] bg-slate-50">
-              <span className="text-slate-600 font-extrabold flex items-center justify-center gap-1">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-650" />
-                FISCALIZED BY ESD SYSTEM
-              </span>
-              <div className="text-[11px] space-y-0.5 text-slate-500">
-                <p className="font-bold">ETR DEVICE S/N: CRES-ESD-8902047M</p>
-                <p className="font-bold">FISCAL SIGNATURE HASH:</p>
-                <p className="text-[7.5px] text-slate-800 bg-white p-0.5 border border-slate-200">{generateFiscalCode('ESD-SIG', fiscalReceiptBooking.id)}</p>
-              </div>
             </div>
 
             {/* Footer thank you message */}
@@ -713,7 +700,7 @@ export default function GuestLedger({
         </div>
       )}
 
-      {/* A4 DIGITAL FISCALIZED INVOICE MODAL */}
+      {/* A4 INVOICE MODAL */}
       {fiscalInvoiceBooking && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 overflow-y-auto">
           <div className="bg-white text-slate-800 rounded-lg p-6 w-full max-w-2xl font-sans relative shadow-2xl space-y-6">
@@ -723,20 +710,13 @@ export default function GuestLedger({
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <Building2 className="h-5 w-5 text-blue-600" />
-                  <span className="text-md font-bold text-slate-900 leading-none">THE CRESCENT HOTEL & SPA</span>
+                  <span className="text-md font-bold text-slate-900 leading-none">{company.name}</span>
                 </div>
-                <p className="text-xs text-slate-500 leading-tight">
-                  Premium Hospitality, Conferences & Weddings Hub<br />
-                  Central Naivasha Lakefront, Rift Valley, Kenya<br />
-                  Direct accounts: invoice-desk@thecrescentresort.co.ke
-                </p>
+                <CompanyDetails company={company} className="text-xs text-slate-500 leading-tight break-words" />
               </div>
 
               <div className="text-right space-y-1">
-                <span className="text-[11px] font-bold bg-emerald-50 text-emerald-850 border border-emerald-200 px-2 py-0.5 rounded-lg">
-                  ✓ Fiscalized Document
-                </span>
-                <h3 className="text-xs font-bold text-slate-900">TAX INVOICE: {generateFiscalCode('INV', fiscalInvoiceBooking.id).slice(0, 16)}</h3>
+                <h3 className="text-xs font-bold text-slate-900">TAX INVOICE: INV-{fiscalInvoiceBooking.id}</h3>
                 <p className="text-xs text-slate-400">Date: {new Date().toLocaleDateString()}</p>
               </div>
             </div>
@@ -745,12 +725,8 @@ export default function GuestLedger({
             <div className="grid grid-cols-2 gap-4 text-[11px]">
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/70 shadow-sm space-y-1">
                 <span className="text-[11px] text-slate-450 block font-bold">Issuer / Supplier info:</span>
-                <strong className="text-slate-800 block text-xs">The Crescent Lifestyle Limited</strong>
-                <p className="text-slate-505 text-xs">
-                  PIN Number: P051515281K<br />
-                  VAT Registered: VAT-991824<br />
-                  Virtual Terminal Office: TERM-05
-                </p>
+                <strong className="text-slate-800 block text-xs">{company.name}</strong>
+                <CompanyDetails company={company} className="text-slate-505 text-xs break-words" />
               </div>
 
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/70 shadow-sm space-y-1">
@@ -773,10 +749,10 @@ export default function GuestLedger({
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-bold">
                       <th className="p-2">Line Service description</th>
                       <th className="p-2">Service Department</th>
-                      <th className="p-2 text-right">Tax group</th>
+                      {showInvoiceVat && <th className="p-2 text-right">Tax group</th>}
                       <th className="p-2 text-right">Raw Amt (USD)</th>
-                      <th className="p-2 text-right">Vatable Base</th>
-                      <th className="p-2 text-right">Inclusive VAT (16%)</th>
+                      {showInvoiceVat && <th className="p-2 text-right">Vatable Base</th>}
+                      {showInvoiceVat && <th className="p-2 text-right">Inclusive VAT</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-150 text-[11px] text-slate-705">
@@ -788,16 +764,17 @@ export default function GuestLedger({
                         <span className="text-[11px] text-slate-450 block">Dates: {fiscalInvoiceBooking.startDate} to {fiscalInvoiceBooking.endDate}</span>
                       </td>
                       <td className="p-2 text-xs font-bold">Accommodation</td>
-                      <td className="p-2 text-right">A (16.0%)</td>
+                      {showInvoiceVat && <td className="p-2 text-right">A ({fiscalInvoiceBooking.vatRate ?? effectiveVatRate(company)}%)</td>}
                       <td className="p-2 text-right">${fiscalInvoiceBooking.totalPriceUSD.toFixed(2)}</td>
-                      <td className="p-2 text-right">${(fiscalInvoiceBooking.totalPriceUSD / 1.16).toFixed(2)}</td>
-                      <td className="p-2 text-right">${(fiscalInvoiceBooking.totalPriceUSD - (fiscalInvoiceBooking.totalPriceUSD / 1.16)).toFixed(2)}</td>
+                      {showInvoiceVat && <td className="p-2 text-right">${(fiscalInvoiceBooking.totalPriceUSD - vatIncluded(fiscalInvoiceBooking.totalPriceUSD, fiscalInvoiceBooking.vatRate ?? effectiveVatRate(company))).toFixed(2)}</td>}
+                      {showInvoiceVat && <td className="p-2 text-right">${vatIncluded(fiscalInvoiceBooking.totalPriceUSD, fiscalInvoiceBooking.vatRate ?? effectiveVatRate(company)).toFixed(2)}</td>}
                     </tr>
 
                     {/* Dining orders billed to room */}
                     {orders.filter(o => o.guestBookingId === fiscalInvoiceBooking.id).map(order => {
-                      const vatable = order.totalPriceUSD / 1.16;
-                      const vat = order.totalPriceUSD - vatable;
+                      const rate = order.vatRate ?? effectiveVatRate(company);
+                      const vat = vatIncluded(order.totalPriceUSD, rate);
+                      const vatable = order.totalPriceUSD - vat;
                       return (
                         <tr key={order.id}>
                           <td className="p-2">
@@ -805,10 +782,10 @@ export default function GuestLedger({
                             <span className="text-[11px] text-slate-450 block">Waitstaff: clerk-{order.waiterId} | {order.department}</span>
                           </td>
                           <td className="p-2 text-xs font-bold">{order.department}</td>
-                          <td className="p-2 text-right">A (16.0%)</td>
+                          {showInvoiceVat && <td className="p-2 text-right">A ({rate}%)</td>}
                           <td className="p-2 text-right">${order.totalPriceUSD.toFixed(2)}</td>
-                          <td className="p-2 text-right">${vatable.toFixed(2)}</td>
-                          <td className="p-2 text-right">${vat.toFixed(2)}</td>
+                          {showInvoiceVat && <td className="p-2 text-right">${vatable.toFixed(2)}</td>}
+                          {showInvoiceVat && <td className="p-2 text-right">${vat.toFixed(2)}</td>}
                         </tr>
                       );
                     })}
@@ -818,53 +795,36 @@ export default function GuestLedger({
               </div>
             </div>
 
-            {/* Calculations summaries and ETR Seals */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Totals */}
+            <div className="flex justify-end">
               
-              {/* Seals info */}
-              <div className="p-3 bg-slate-50 rounded-lg border border-slate-205 space-y-2 text-xs leading-normal">
-                <span className="text-slate-800 font-extrabold block flex items-center gap-1">
-                  <ShieldCheck className="h-4 w-4 text-emerald-650" />
-                  Digital ETR Stamp & Seal Certificate
-                </span>
-                <p className="text-slate-555">
-                  This transaction is fully fiscalized of hospitality VAT. Tax audit files submitted directly onto public KRA revenue repositories.
-                </p>
-                <div className="bg-white p-1.5 border border-slate-200 text-[11px] rounded-lg space-y-0.5 text-slate-600 leading-tight">
-                  <p>ETR S/N: CRES-ESD-8902047M</p>
-                  <p className="font-bold text-slate-850">FISCAL HASH: {generateFiscalCode('INVSIG', fiscalInvoiceBooking.id)}</p>
-                </div>
-              </div>
-
               {/* invoice mathematics summaries */}
               {(() => {
-                const linked = orders.filter(o => o.guestBookingId === fiscalInvoiceBooking.id);
-                const posSum = linked.reduce((sum, o) => sum + o.totalPriceUSD, 0);
-                const gross = fiscalInvoiceBooking.totalPriceUSD + posSum;
-                const vatable = gross / 1.16;
-                const vat = gross - vatable;
+                const { gross, vat, vatable, label } = folioTax(fiscalInvoiceBooking);
 
                 return (
-                  <div className="bg-blue-600 text-white p-3.5 rounded-lg space-y-1 text-[11.5px]">
+                  <div className="w-full md:w-1/2 bg-blue-600 text-white p-3.5 rounded-lg space-y-1 text-[11.5px]">
+                    {vat > 0 && (<>
                     <div className="flex justify-between py-1 border-b border-slate-800/60 text-[13px]">
                       <span className="text-slate-400">Total Net Base:</span>
-                      <span className="font-bold">${vatable.toPrecision(7)}</span>
+                      <span className="font-bold">${vatable.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between py-1 border-b border-slate-800/60 text-[13px]">
-                      <span className="text-slate-400">Total 16% VAT:</span>
+                      <span className="text-slate-400">Total VAT ({label}):</span>
                       <span className="font-bold">${vat.toFixed(2)}</span>
                     </div>
+                    </>)}
                     <div className="flex justify-between py-1 border-b border-slate-800/60 text-[13px]">
                       <span className="text-slate-400">Loyalty Discount:</span>
                       <span className="text-blue-400 font-bold">-$0.00</span>
                     </div>
                     <div className="flex justify-between pt-2 text-xs font-bold">
-                      <span className="text-slate-300">TOTAL AMOUNT DUPLICATE:</span>
+                      <span className="text-slate-300">TOTAL AMOUNT:</span>
                       <span className="text-blue-400 text-sm">${gross.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between text-[13px] text-blue-350 font-bold">
-                      <span className="text-slate-400 font-normal">Active Paid allocation:</span>
-                      <span>${(fiscalInvoiceBooking.payoutAmount || gross).toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
+                      <span className="text-slate-400 font-normal">Amount paid:</span>
+                      <span>${(fiscalInvoiceBooking.payoutAmount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
                     </div>
                   </div>
                 );
@@ -872,8 +832,7 @@ export default function GuestLedger({
             </div>
 
             {/* Actions button strip */}
-            <div className="flex justify-between items-center pt-2.5 border-t">
-              <span className="text-xs text-slate-450">Certified Document printout index #330190544</span>
+            <div className="flex justify-end items-center pt-2.5 border-t">
               <div className="flex gap-2">
                 <button
                   onClick={() => {

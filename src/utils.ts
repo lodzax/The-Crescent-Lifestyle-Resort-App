@@ -47,36 +47,6 @@ export interface SimulatedPDF {
   summaryItems: { label: string; value: string }[];
 }
 
-export function generateReportPDF(invoice: BillingInvoice, resortName: string): SimulatedPDF {
-  return {
-    title: `OFFICIAL INVOICE: ${invoice.invoiceNumber}`,
-    subtitle: `${resortName} - Integrated Guest Checkout`,
-    preparedFor: `${invoice.guestName} (${invoice.guestEmail})`,
-    preparedBy: `System Billing & Accounts Team`,
-    date: new Date(invoice.timestamp).toLocaleString(),
-    sections: [
-      {
-        heading: "Itemized Billings across Resort Services",
-        columns: ["Service Description", "Unit Source", "Amount (USD)", "Ex. Currency Charged"],
-        rows: invoice.items.map(it => [
-          it.description,
-          it.source,
-          `$${it.amountUSD.toLocaleString()}`,
-          `$${it.amountUSD.toLocaleString()}`
-        ])
-      }
-    ],
-    summaryItems: [
-      { label: "Subtotal", value: `$${invoice.subtotalUSD.toLocaleString()}` },
-      { label: "Tax (16%)", value: `$${invoice.taxUSD.toLocaleString()}` },
-      { label: "Loyalty Discount", value: `-$${invoice.discountUSD.toLocaleString()}` },
-      { label: "Total Amount Due (USD)", value: `$${invoice.totalUSD.toLocaleString()}` },
-      { label: `Settled in ${invoice.currencySelected} (Converted)`, value: `${invoice.currencySelected} ${invoice.convertedTotal.toFixed(2)}` },
-      { label: "Settlement Protocol", value: `${invoice.paymentMethod} - Ref: SETTLED_OK` }
-    ]
-  };
-}
-
 export function generateRevenueReportPDF(trends: RevenueTrendPoint[], totalRev: number, resortName: string): SimulatedPDF {
   return {
     title: `DAILY REVENUE TREND DESIGN ANALYSIS REPORT`,

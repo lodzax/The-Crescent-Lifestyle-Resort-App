@@ -28,10 +28,12 @@ import {
   Utensils
 } from 'lucide-react';
 import { GuestBooking, BookingType, CurrencyType, OperationalRole, StaffSchedule } from '../types';
-import { CURRIC_RATES, convertCurrency } from '../data';
+import { currencyRates, convertCurrency } from '../data';
+import { CompanySettings } from '../company';
 import { triggerGuestNotification, uid } from '../utils';
 
 interface BookingsProps {
+  company: CompanySettings;
   bookings: GuestBooking[];
   staff: StaffSchedule[];
   role: OperationalRole;
@@ -72,9 +74,11 @@ export default function Bookings({
   staff,
   role, 
   onAddBooking, 
+  company,
   onUpdateBookingStatus,
   onTriggerNotificationLog
 }: BookingsProps) {
+  const rates = currencyRates(company);
   // State
   const [viewMode, setViewMode] = useViewMode('crescent_view_bookings');
   const [activeFilter, setActiveFilter] = useState<BookingType | 'ALL'>('ALL');
@@ -131,8 +135,6 @@ export default function Bookings({
     }
 
     const price = parseFloat(priceUSD);
-    const converted = convertCurrency(price, currency);
-
     const newBooking: GuestBooking = {
       id: uid('B'),
       guestName,
@@ -406,7 +408,7 @@ export default function Bookings({
                 onChange={e => setCurrency(e.target.value as CurrencyType)}
                 className="w-full text-xs px-2 py-1.5 rounded-lg border border-slate-205 bg-slate-50/50 focus:outline-none focus:border-slate-400"
               >
-                {CURRIC_RATES.map(cur => (
+                {rates.map(cur => (
                   <option key={cur.code} value={cur.code}>{cur.code} ({cur.symbol}) • Rate {cur.rate}</option>
                 ))}
               </select>
@@ -509,7 +511,7 @@ export default function Bookings({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pg.pageItems.map(b => {
-                const converted = convertCurrency(b.totalPriceUSD, b.currencyCharged);
+                const converted = convertCurrency(b.totalPriceUSD, b.currencyCharged, rates);
                 const assignedName = staff.find(s => s.id === b.assignedStaffId)?.staffName || 'Unassigned';
                 return (
                   <tr key={b.id} className="hover:bg-slate-50">
@@ -528,7 +530,7 @@ export default function Bookings({
                     <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{assignedName}</td>
                     <td className="px-3 py-2 text-right font-bold text-slate-900 whitespace-nowrap">
                       ${b.totalPriceUSD.toLocaleString()}
-                      {b.currencyCharged !== 'USD' && <div className="text-[11px] text-blue-800">{b.currencyCharged} {converted.amount.toLocaleString()}</div>}
+                      {b.currencyCharged !== 'USD' && converted && <div className="text-[11px] text-blue-800">{b.currencyCharged} {converted.amount.toLocaleString()}</div>}
                     </td>
                     <td className="px-3 py-2">
                       <select
@@ -558,7 +560,7 @@ export default function Bookings({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {pg.pageItems.map((b) => {
-            const converted = convertCurrency(b.totalPriceUSD, b.currencyCharged);
+            const converted = convertCurrency(b.totalPriceUSD, b.currencyCharged, rates);
             const assignedName = staff.find(s => s.id === b.assignedStaffId)?.staffName || 'Unassigned';
             
             return (
@@ -617,7 +619,7 @@ export default function Bookings({
                     <span className="text-[11px] text-slate-400 block">Total Ledger Amount</span>
                     <div className="flex items-baseline gap-0.5">
                       <span className="text-xs font-bold text-slate-900">${b.totalPriceUSD.toLocaleString()}</span>
-                      {b.currencyCharged !== 'USD' && (
+                      {b.currencyCharged !== 'USD' && converted && (
                         <span className="text-[11px] text-blue-800 font-bold bg-blue-50 px-1 py-0.2 rounded-lg border border-blue-100/45">
                           {b.currencyCharged} {converted.amount.toLocaleString()}
                         </span>

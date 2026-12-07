@@ -5,6 +5,7 @@ import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/pro
 import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordColumns, write } from './db';
 import { ALL_ROLES, canAccess } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
+import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
 import { OperationalRole } from '../src/types';
 
 interface SessionUser { id: string; name: string; email: string; role: OperationalRole; tokenHash: string }
@@ -40,6 +41,36 @@ async function audit(c: PoolConnection, actor: { id: string; name: string; role:
 
 interface Op { type: 'insert' | 'update' | 'delete'; collection: Collection; id: string; data?: any; before?: any; version?: number }
 
+// Takes a delivery into stock. The server adds the quantities itself, so a delivery and its stock
+// movement are saved together or not at all.
+async function receiveGoods(c: PoolConnection, user: SessionUser, doc: any) {
+  if (!canAccess(user.role, 'receiving')) throw new HttpError(403, 'Your role cannot receive goods.');
+  const text = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
+  const valid = text(doc.grnNumber, 40) && text(doc.supplier, 120) && doc.supplier.trim() && text(doc.reference, 60) &&
+    text(doc.notes, 300) && /^\d{4}-\d{2}-\d{2}$/.test(doc.receivedDate) &&
+    Array.isArray(doc.items) && doc.items.length > 0 && doc.items.length <= 200 &&
+    doc.items.every((l: any) => l && typeof l.inventoryId === 'string' && typeof l.quantity === 'number' && l.quantity > 0 && l.quantity <= 1e7 &&
+      Math.abs(l.quantity * 10 - Math.round(l.quantity * 10)) < 1e-6 && typeof l.unitCostUSD === 'number' && l.unitCostUSD >= 0 && l.unitCostUSD <= 1e7);
+  if (!valid) throw new HttpError(400, 'Check the delivery details.');
+
+  const items = [];
+  for (const line of doc.items) {
+    const [rows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'inventory' AND id = ?", [line.inventoryId]);
+    if (!rows[0]) throw new HttpError(409, 'An item on this delivery is no longer in inventory.');
+    const item = JSON.parse(rows[0].data);
+    const next = {
+      ...item,
+      stock: Math.round((item.stock + line.quantity) * 10) / 10,
+      unitCostUSD: line.unitCostUSD > 0 ? line.unitCostUSD : item.unitCostUSD, // latest purchase price
+      lastUpdated: new Date().toISOString(),
+    };
+    await c.query("UPDATE records SET data = ?, version = version + 1 WHERE collection = 'inventory' AND id = ?", [JSON.stringify(next), item.id]);
+    items.push({ inventoryId: item.id, name: item.name, sku: item.sku, unit: item.unit, quantity: line.quantity, unitCostUSD: line.unitCostUSD });
+  }
+  const totalCostUSD = Math.round(items.reduce((s, l) => s + l.quantity * l.unitCostUSD, 0) * 100) / 100;
+  return { ...doc, items, totalCostUSD, receivedBy: user.name, timestamp: new Date().toISOString() };
+}
+
 // Applies one browser change inside the batch transaction, enforcing the rules the UI also follows
 async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<void> {
   const { type, collection, id } = op;
@@ -47,9 +78,17 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
     throw new HttpError(400, 'Invalid change');
   }
   if (type !== 'delete' && (!op.data || typeof op.data !== 'object' || op.data.id !== id)) throw new HttpError(400, 'Invalid record');
+  if (collection === 'settings') {
+    if (!canAccess(user.role, 'settings')) throw new HttpError(403, 'Only an administrator can change the company settings.');
+    const valid = type !== 'delete' && id === 'company' &&
+      Object.entries(COMPANY_FIELD_LIMITS).every(([k, max]) => typeof op.data[k] === 'string' && op.data[k].length <= max) &&
+      (Object.keys(COMPANY_RATE_LIMITS) as CompanyRateField[]).every(k => isValidRate(k, op.data[k])) &&
+      typeof op.data.pricesIncludeVat === 'boolean';
+    if (!valid) throw new HttpError(400, 'Check the company details and rates.');
+  }
   if (collection === 'staff' && !canAccess(user.role, 'scheduling')) throw new HttpError(403, 'Your role cannot change the staff roster.');
   if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted') throw new HttpError(403, 'These records cannot be deleted.');
-  if (type === 'update' && (collection === 'audits' || collection === 'notifications')) throw new HttpError(403, 'History records cannot be edited.');
+  if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived')) throw new HttpError(403, 'History records cannot be edited.');
 
   if (type === 'insert') {
     let doc = op.data;
@@ -57,6 +96,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
     if (collection === 'audits') {
       doc = { ...doc, timestamp: new Date().toISOString(), userId: user.id, userName: user.name, userRole: user.role };
     }
+    if (collection === 'goodsReceived') doc = await receiveGoods(c, user, doc);
     if (collection === 'inventory' && !(Number(doc.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
     try {
       await insertRecord(c, collection, doc);
@@ -109,7 +149,7 @@ export function createApp(pool: Pool, staticDir: string) {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
     next();
   });
-  app.use('/api', express.json({ limit: '2mb' }), (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  app.use('/api', express.json({ limit: '5mb' }), (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
   const route = (fn: (req: Req, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => {
     fn(req as Req, res).then(body => { if (!res.headersSent) res.json(body ?? { ok: true }); }).catch(next);
@@ -319,7 +359,7 @@ export function createApp(pool: Pool, staticDir: string) {
 
   app.post('/api/changes', auth, route(async req => {
     const { batchId, ops } = req.body || {};
-    if (typeof batchId !== 'string' || batchId.length > 64 || !Array.isArray(ops) || ops.length > 500) throw new HttpError(400, 'Invalid request');
+    if (typeof batchId !== 'string' || batchId.length > 64 || !Array.isArray(ops) || ops.length > 3000) throw new HttpError(400, 'Invalid request');
     const versions = await write(pool, async c => {
       const [seen] = await c.query<RowDataPacket[]>('SELECT 1 FROM applied_batches WHERE batch_id = ?', [batchId]);
       if (!seen.length) {

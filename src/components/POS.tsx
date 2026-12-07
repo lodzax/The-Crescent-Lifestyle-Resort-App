@@ -17,7 +17,7 @@ import {
   CheckCircle2,
   Bookmark,
   Building2,
-  QrCode,
+  Receipt as ReceiptIcon,
   FileText,
   ShieldCheck,
   X,
@@ -29,11 +29,17 @@ import {
   Palmtree
 } from 'lucide-react';
 import ViewToggle, { useViewMode } from './ViewToggle';
-import { POSItem, POSOrder, GuestBooking, OperationalRole, StaffSchedule, InventoryItem } from '../types';
+import { POSItem, POSOrder, CurrencyType, GuestBooking, OperationalRole, StaffSchedule, InventoryItem } from '../types';
 import { uid } from '../utils';
-import { convertCurrency, INITIAL_POS_ITEMS, isStockTracked } from '../data';
+import CompanyDetails from './CompanyDetails';
+import { CompanySettings } from '../company';
+import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
+import { cents, formatMoney, lineAmount, saleOf, ticketTotal, TILL_CURRENCIES } from '../saleMoney';
+import TenderPanel from './TenderPanel';
+import { effectiveVatRate, vatIncluded } from '../vat';
 
 interface POSProps {
+  company: CompanySettings;
   posItems: POSItem[];
   inventory: InventoryItem[];
   orders: POSOrder[];
@@ -81,7 +87,7 @@ const DEPT_COLORS: Record<string, string> = {
   'Mini Island': 'border-t-emerald-500 from-emerald-50',
 };
 
-export default function POS({ 
+export default function POS({ company, 
   posItems, 
   inventory,
   orders, 
@@ -103,10 +109,25 @@ export default function POS({
   // Department Tab Filter (Extended to include Accommodation POS terminal)
   const [selectedDept, setSelectedDept] = useState<'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Accommodation' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island'>('Restaurant');
   
+  // Till currency, cash tendered and customer, shared by the cart and the entrance gate
+  const tillRates = currencyRates(company).filter(r => TILL_CURRENCIES.includes(r.code));
+  const [tillCurrency, setTillCurrency] = useState<CurrencyType>('USD');
+  const till = tillRates.find(r => r.code === tillCurrency) || tillRates[0];
+  const inTill = (priceUSD: number, quantity = 1) => formatMoney(lineAmount(priceUSD, quantity, till.rate), till.code);
+  const [tendered, setTendered] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const changeCurrency = (code: CurrencyType) => { setTillCurrency(code); setTendered(''); }; // an amount typed in one currency means nothing in another
+  const resetTill = () => { setTillCurrency('USD'); setTendered(''); setCustomerName(''); };
+  const isShort = (total: number) => tendered !== '' && !(Number(tendered) >= total);
+  const paymentFields = (total: number, takesCash: boolean) => ({
+    currency: till.code,
+    exchangeRate: till.rate,
+    ...(takesCash && tendered !== '' ? { amountTendered: cents(Number(tendered)), changeDue: cents(Number(tendered) - total) } : {}),
+  });
+
   // Entrance terminal state
   const [entranceCounts, setEntranceCounts] = useState<Record<string, number>>({});
   const [entrancePayment, setEntrancePayment] = useState<'Cash' | 'Card' | 'Mobile Pay'>('Cash');
-  const [entranceVisitor, setEntranceVisitor] = useState('');
   const entranceTickets: EntranceTicket[] = posItems
     .filter(i => i.department === 'Entrance')
     .map(item => ({
@@ -124,6 +145,9 @@ export default function POS({
 
   const handleEntranceCheckout = () => {
     if (entranceVisitors === 0) return;
+    const takesCash = entrancePayment === 'Cash' && entranceTotal > 0;
+    const due = ticketTotal(entranceTickets.map(t => ({ posItem: t.item, quantity: countOf(t.key) })), till.rate);
+    if (takesCash && isShort(due)) { setOrderError('The amount tendered is less than the total.'); return; }
     const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
     const items = entranceTickets
       .filter(t => countOf(t.key) > 0)
@@ -134,8 +158,11 @@ export default function POS({
       department: 'Entrance',
       items,
       status: 'Completed',
-      tableOrRoom: entranceVisitor.trim() ? `Entrance Gate - ${entranceVisitor.trim()}` : 'Entrance Gate',
+      tableOrRoom: 'Entrance Gate',
+      customerName: customerName.trim() || undefined,
+      ...paymentFields(due, takesCash),
       totalPriceUSD: entranceTotal,
+      vatRate: effectiveVatRate(company),
       waiterId: effectiveWaiter,
       timestamp: new Date().toISOString()
     };
@@ -144,12 +171,12 @@ export default function POS({
     setOrderError('');
     onAddMessage(isOffline
       ? `Offline entrance ticket ${orderNumber} cached locally (${entranceVisitors} visitors, $${entranceTotal.toFixed(2)} via ${entrancePayment}).`
-      : `Entrance ticket ${orderNumber}: ${entranceVisitors} visitors, $${entranceTotal.toFixed(2)} via ${entrancePayment}, fiscalized.`);
+      : `Entrance ticket ${orderNumber}: ${entranceVisitors} visitors, $${entranceTotal.toFixed(2)} via ${entrancePayment}.`);
     setLastOrderPrinted(newOrder);
     setAccommodationsPaidThisCheckout([]);
+    resetTill();
     setShowPOSReceipt(true);
     setEntranceCounts({});
-    setEntranceVisitor('');
   };
 
   // Built-in items that were deleted from the current terminal and can be brought back
@@ -219,7 +246,7 @@ export default function POS({
   };
   const newItemPriceNum = parseFloat(newItemPrice);
   const newItemStockNum = parseFloat(newItemStock);
-  const needsStock = !editingItemId && selectedDept !== 'Entrance' && selectedDept !== 'Accommodation';
+  const needsStock = !editingItemId && selectedDept !== 'Accommodation' && isStockTracked({ id: '', department: selectedDept, category: newItemCategory });
   const canSaveItem = newItemName.trim().length > 0 && Number.isFinite(newItemPriceNum) && newItemPriceNum >= 0
     && (!needsStock || (Number.isFinite(newItemStockNum) && newItemStockNum >= 0));
   const handleSaveItem = () => {
@@ -268,23 +295,11 @@ export default function POS({
   const [selectedBookingId, setSelectedBookingId] = useState('');
   const [selectedWaiter, setSelectedWaiter] = useState('S005'); // Dev default
 
-  // Fiscal receipt and invoice modals
+  // Receipt and invoice modals
   const [lastOrderPrinted, setLastOrderPrinted] = useState<POSOrder | null>(null);
   const [accommodationsPaidThisCheckout, setAccommodationsPaidThisCheckout] = useState<{bookingId: string, guestName: string, room: string, amount: number}[]>([]);
   const [showPOSReceipt, setShowPOSReceipt] = useState(false);
   const [showPOSInvoice, setShowPOSInvoice] = useState(false);
-
-  // Generate unique virtual fiscal signatures
-  const generateFiscalCode = (pref: string, seed: string) => {
-    let hash = 0;
-    const str = `${pref}-${seed}-${new Date().toISOString().slice(0, 10)}`;
-    for (let i = 0; i < str.length; i++) {
-      hash = (hash << 5) - hash + str.charCodeAt(i);
-      hash |= 0;
-    }
-    const hex = Math.abs(hash).toString(16).toUpperCase().padStart(8, '0');
-    return `${pref}-${hex}-${Math.floor(100 + Math.random() * 900)}`;
-  };
 
   // Live search & filters
   // Menu terminals: search + category. Accommodation terminal: search + department, facility/suite, status (same as the Dashboard roster).
@@ -364,7 +379,7 @@ export default function POS({
     setCart(cart.map(c => c.posItem.id === itemId ? { ...c, notes } : c));
   };
 
-  const clearCart = () => { setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); };
+  const clearCart = () => { setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); resetTill(); };
 
   // Calculate cart totals
   const cartSubtotalUSD = cart.reduce((sum, item) => sum + (item.posItem.priceUSD * item.quantity), 0);
@@ -372,6 +387,8 @@ export default function POS({
   // Submit Order
   const handleCheckout = () => {
     if (cart.length === 0) return;
+    const due = ticketTotal(cart, till.rate);
+    if (!chargeToRoom && isShort(due)) { setOrderError('The amount tendered is less than the total.'); return; }
 
     const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
     const tableIdentifier = chargeToRoom && selectedBookingId 
@@ -395,7 +412,7 @@ export default function POS({
         const bookMatch = bookings.find(b => b.id === bookingId);
         const amountPaid = itm.posItem.priceUSD * itm.quantity;
         if (bookMatch && onPayBookingAccommodation) {
-          onPayBookingAccommodation(bookingId, amountPaid, 'Card', 'USD');
+          onPayBookingAccommodation(bookingId, amountPaid, 'Card', till.code);
           accumPaidList.push({
             bookingId,
             guestName: bookMatch.guestName,
@@ -413,7 +430,12 @@ export default function POS({
       items: cart,
       status: ['Butchery', 'Pool', 'Mini Island'].includes(selectedDept) ? 'Completed' : 'Pending', // Meat cuts, pool and island services complete immediately; dining goes to chef cooking
       tableOrRoom: tableIdentifier,
+      customerName: customerName.trim()
+        || (chargeToRoom ? bookings.find(b => b.id === selectedBookingId)?.guestName : accumPaidList.map(a => a.guestName).join(', '))
+        || undefined,
+      ...paymentFields(due, !chargeToRoom),
       totalPriceUSD: cartSubtotalUSD,
+      vatRate: effectiveVatRate(company),
       guestBookingId: chargeToRoom ? selectedBookingId : undefined,
       waiterId: effectiveWaiter,
       timestamp: new Date().toISOString()
@@ -427,13 +449,14 @@ export default function POS({
     if (isOffline) {
       onAddMessage(`Offline order ticket ${orderNumber} cached locally. Synced to system cloud ledger automatically upon restoration!`);
     } else {
-      onAddMessage(`Dining/Accommodation ticket ${orderNumber} submitted to Crescent Service Hub and fiscalized.`);
+      onAddMessage(`Dining/Accommodation ticket ${orderNumber} submitted to Crescent Service Hub.`);
     }
 
     // Set records for receipt modal triggers
     setLastOrderPrinted(newOrder);
     setAccommodationsPaidThisCheckout(accumPaidList);
     setShowPOSReceipt(true);
+    resetTill();
 
     // Reset Cart and parameters
     setCart([]);
@@ -441,6 +464,24 @@ export default function POS({
     setChargeToRoom(false);
     setSelectedBookingId('');
   };
+
+  const printedVatRate = lastOrderPrinted?.vatRate ?? effectiveVatRate(company);
+  // Receipts and invoices are printed in the currency the sale was made in
+  const printedSale = saleOf(lastOrderPrinted);
+  const printedLine = (priceUSD: number, quantity = 1) => formatMoney(lineAmount(priceUSD, quantity, printedSale.rate), printedSale.currency);
+  const printedTotal = ticketTotal(lastOrderPrinted?.items || [], printedSale.rate);
+  const printedMoney = (amount: number) => formatMoney(amount, printedSale.currency);
+  const cartTotal = ticketTotal(cart, till.rate);
+  const entranceDue = ticketTotal(entranceTickets.map(t => ({ posItem: t.item, quantity: countOf(t.key) })), till.rate);
+
+  const currencyPicker = (
+    <label className="flex items-center justify-between gap-3 text-xs font-bold text-slate-700">
+      Currency
+      <select value={till.code} onChange={e => changeCurrency(e.target.value as CurrencyType)} className="w-48 text-xs p-1.5 rounded-lg border border-slate-300 bg-white cursor-pointer">
+        {tillRates.map(r => <option key={r.code} value={r.code}>{r.code} - {r.name}{r.code === 'USD' ? '' : ` @ ${r.rate}`}</option>)}
+      </select>
+    </label>
+  );
 
   return (
     <div className="space-y-4">
@@ -705,7 +746,7 @@ export default function POS({
               {entranceTickets.map(t => (
                 <div key={t.key} className="flex justify-between text-slate-600">
                   <span>{countOf(t.key)} x {t.label}</span>
-                  <span>${(t.item.priceUSD * countOf(t.key)).toFixed(2)}</span>
+                  <span>{inTill(t.item.priceUSD, countOf(t.key))}</span>
                 </div>
               ))}
               <div className="flex justify-between text-slate-500 pt-1 border-t border-slate-100">
@@ -714,7 +755,7 @@ export default function POS({
               </div>
               <div className="flex justify-between text-slate-900 font-bold pt-1.5 border-t border-dashed border-slate-205">
                 <span>Total Due</span>
-                <span className="text-orange-705">${entranceTotal.toFixed(2)}</span>
+                <span className="text-orange-705">{formatMoney(entranceDue, till.code)}</span>
               </div>
             </div>
 
@@ -739,9 +780,15 @@ export default function POS({
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-505 block">Visitor / Group Name (optional)</label>
-              <input type="text" value={entranceVisitor} onChange={e => setEntranceVisitor(e.target.value)} placeholder="e.g. Kamau family" className="w-full text-[11px] p-1.5 rounded-lg border border-slate-205 bg-white focus:outline-none" />
+              <label htmlFor="entranceCustomer" className="text-[11px] font-bold text-slate-505 block">Customer / Group Name (optional)</label>
+              <input id="entranceCustomer" type="text" maxLength={120} value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="e.g. Moyo family" className="w-full text-[11px] p-1.5 rounded-lg border border-slate-205 bg-white focus:outline-none" />
             </div>
+
+            {currencyPicker}
+            {entrancePayment === 'Cash' && entranceTotal > 0 && (
+              <TenderPanel total={entranceDue} currency={till.code} value={tendered} onChange={v => { setTendered(v); setOrderError(''); }} />
+            )}
+            {orderError && <p role="alert" className="text-[11px] text-red-700">{orderError}</p>}
 
             <button
               onClick={handleEntranceCheckout}
@@ -750,7 +797,7 @@ export default function POS({
                 entranceVisitors === 0 ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-orange-600 hover:bg-orange-700 text-white cursor-pointer'
               }`}
             >
-              {entranceTotal === 0 && entranceVisitors > 0 ? 'Issue Free Entry Pass' : `Charge $${entranceTotal.toFixed(2)} & Issue Ticket`}
+              {entranceTotal === 0 && entranceVisitors > 0 ? 'Issue Free Entry Pass' : `Charge ${formatMoney(entranceDue, till.code)} & Issue Ticket`}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
 
@@ -759,7 +806,7 @@ export default function POS({
                 <span className="text-slate-500">Retrieval: {lastOrderPrinted.orderNumber}</span>
                 <div className="flex gap-1.5 justify-center">
                   <button onClick={() => { setShowPOSReceipt(true); setShowPOSInvoice(false); }} className="px-1.5 py-0.5 bg-orange-600 hover:bg-orange-700 rounded-lg text-white flex items-center gap-0.5 text-[11px] cursor-pointer">
-                    <QrCode className="h-2.5 w-2.5 text-emerald-400" /> Receipt
+                    <ReceiptIcon className="h-2.5 w-2.5 text-emerald-400" /> Receipt
                   </button>
                 </div>
               </div>
@@ -1230,7 +1277,7 @@ export default function POS({
                     <div className="flex justify-between items-start gap-4">
                       <div>
                         <h4 className="text-[11px] font-bold text-slate-800 leading-tight">{item.posItem.name}</h4>
-                        <span className="text-[11px] text-slate-450">${item.posItem.priceUSD.toFixed(2)} each</span>
+                        <span className="text-[11px] text-slate-450">{inTill(item.posItem.priceUSD)} each · {inTill(item.posItem.priceUSD, item.quantity)}</span>
                       </div>
                       
                       {/* Quantity tools */}
@@ -1320,21 +1367,33 @@ export default function POS({
                 </div>
               )}
 
+              <div className="space-y-1">
+                <label htmlFor="cartCustomer" className="text-[11px] font-bold text-slate-505 block">Customer Name (optional)</label>
+                <input id="cartCustomer" type="text" maxLength={120} value={customerName} onChange={e => setCustomerName(e.target.value)}
+                  placeholder={chargeToRoom ? 'Defaults to the room guest' : 'Printed on the receipt and invoice'}
+                  className="w-full text-[11px] p-1.5 rounded-lg border border-slate-205 bg-white focus:outline-none" />
+              </div>
+              {currencyPicker}
+
               {/* Ticket Pricing calculations */}
               <div className="pt-3 border-t border-slate-205 space-y-1 text-xs">
                 <div className="flex justify-between text-slate-500">
                   <span>Cart Subtotal</span>
-                  <span>${cartSubtotalUSD.toFixed(2)}</span>
+                  <span>{formatMoney(cartTotal, till.code)}</span>
                 </div>
                 <div className="flex justify-between text-slate-500">
                   <span>Resort Levies (0.00%)</span>
-                  <span>$0.00</span>
+                  <span>{formatMoney(0, till.code)}</span>
                 </div>
                 <div className="flex justify-between text-slate-900 font-bold text-xs pt-1.5 border-t border-dashed border-slate-205">
                   <span>Gross Order Ticket</span>
-                  <span className="text-orange-705 font-bold">${cartSubtotalUSD.toFixed(2)}</span>
+                  <span className="text-orange-705 font-bold">{formatMoney(cartTotal, till.code)}</span>
                 </div>
               </div>
+
+              {!chargeToRoom && (
+                <TenderPanel total={cartTotal} currency={till.code} value={tendered} onChange={v => { setTendered(v); setOrderError(''); }} />
+              )}
 
               {/* Submit Buttons */}
               <button
@@ -1350,7 +1409,7 @@ export default function POS({
                 <ArrowRight className="h-3.5 w-3.5 text-orange-400" />
               </button>
 
-              {/* Quick retrieval of last fiscal ticket if available */}
+              {/* Quick retrieval of last ticket if available */}
               {lastOrderPrinted && (
                 <div className="pt-2 bg-slate-50 border border-slate-205 rounded-lg p-2 text-center text-[11px] space-y-1">
                   <span className="text-slate-500">Retrieval: {lastOrderPrinted.orderNumber}</span>
@@ -1359,7 +1418,7 @@ export default function POS({
                       onClick={() => { setShowPOSReceipt(true); setShowPOSInvoice(false); }} 
                       className="px-1.5 py-0.5 bg-orange-600 hover:bg-orange-700 rounded-lg text-white flex items-center gap-0.5 text-[11px] cursor-pointer"
                     >
-                      <QrCode className="h-2.5 w-2.5 text-emerald-400" /> Receipt
+                      <ReceiptIcon className="h-2.5 w-2.5 text-emerald-400" /> Receipt
                     </button>
                     <button 
                       onClick={() => { setShowPOSInvoice(true); setShowPOSReceipt(false); }} 
@@ -1380,14 +1439,14 @@ export default function POS({
       </>
       )}
 
-      {/* 🧾 THERMAL POS FISCAL RECEIPT MODAL */}
+      {/* 🧾 THERMAL POS RECEIPT MODAL */}
       {showPOSReceipt && lastOrderPrinted && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in">
           <div className="bg-orange-600 text-white rounded-lg shadow-2xl border border-slate-750 p-5 w-full max-w-sm flex flex-col justify-between max-h-[90vh]">
             <div className="flex justify-between items-center pb-2 border-b border-slate-800">
               <div className="flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                <span className="text-xs font-bold text-orange-400">POS FISCALIZED RECEIPT</span>
+                <span className="text-xs font-bold text-orange-400">POS RECEIPT</span>
               </div>
               <button 
                 onClick={() => setShowPOSReceipt(false)}
@@ -1402,9 +1461,9 @@ export default function POS({
               
               {/* Header */}
               <div className="text-center space-y-1 pb-2 border-b border-dashed border-slate-300">
-                <h3 className="font-bold text-sm text-slate-955">CRESCENT RESORT</h3>
-                <p className="text-[11px] text-slate-500 leading-tight">Crescent Suite & Spa Luxury Atoll Drive<br />Tax PIN: P05118402T | VAT Reg: v-99042</p>
-                <p className="text-[11px] font-bold text-slate-800 bg-slate-100 rounded-lg py-0.5 mt-1">E.T.R. OFFICIAL CASH CASH RECEIPT</p>
+                <h3 className="font-bold text-sm text-slate-955 uppercase">{company.name}</h3>
+                <CompanyDetails company={company} className="text-[11px] text-slate-500 leading-tight break-words" />
+                <p className="text-[11px] font-bold text-slate-800 bg-slate-100 rounded-lg py-0.5 mt-1">SALES RECEIPT</p>
               </div>
 
               {/* Meta */}
@@ -1415,6 +1474,7 @@ export default function POS({
                 <div className="flex justify-between">
                   <span>RECEIPT NO: {lastOrderPrinted.orderNumber}</span>
                 </div>
+                {lastOrderPrinted.customerName && <div className="font-bold break-words">CUSTOMER: {lastOrderPrinted.customerName}</div>}
                 <div className="flex justify-between">
                   <span>TERMINAL ID: {({ Restaurant: 'T-01_DINING_POS', Cafe: 'T-02_CAFE_POS', Butchery: 'T-03_BUTCHERY_POS', Conferencing: 'T-04_CONF_POS', Entrance: 'T-06_ENTRANCE_POS', Pool: 'T-07_POOL_POS', Boma: 'T-08_BOMA_POS', 'Mini Island': 'T-09_ISLAND_POS' } as Record<string, string>)[lastOrderPrinted.department] || 'T-05_ACCOM_POS'}</span>
                 </div>
@@ -1428,7 +1488,7 @@ export default function POS({
                   <div className="bg-emerald-50 text-emerald-800 p-1 rounded-lg border border-emerald-200 mt-1">
                     <span className="font-bold block">FOLIO RESIDENT ACCOMMODATION DETECTED:</span>
                     {accommodationsPaidThisCheckout.map(x => (
-                      <span key={x.bookingId} className="block text-[11px]">• {x.guestName} (Room {x.room}) paid ${x.amount.toFixed(2)}</span>
+                      <span key={x.bookingId} className="block text-[11px]">• {x.guestName} (Room {x.room}) paid {printedLine(x.amount)}</span>
                     ))}
                   </div>
                 )}
@@ -1439,14 +1499,14 @@ export default function POS({
                 <div className="flex justify-between font-bold text-slate-800">
                   <span className="w-1/2">ITEM DESCRIPTION</span>
                   <span className="w-1/6 text-center">QTY</span>
-                  <span className="w-1/3 text-right">TOTAL (USD)</span>
+                  <span className="w-1/3 text-right">TOTAL ({printedSale.currency})</span>
                 </div>
                 
                 {lastOrderPrinted.items.map((itm, idx) => (
                   <div key={idx} className="flex justify-between text-slate-700 leading-tight">
                     <span className="w-1/2 break-words">{itm.posItem.name}</span>
                     <span className="w-1/6 text-center">{itm.quantity}</span>
-                    <span className="w-1/3 text-right font-bold">${(itm.posItem.priceUSD * itm.quantity).toFixed(2)}</span>
+                    <span className="w-1/3 text-right font-bold">{printedLine(itm.posItem.priceUSD, itm.quantity)}</span>
                   </div>
                 ))}
               </div>
@@ -1455,36 +1515,31 @@ export default function POS({
               <div className="pt-3 border-t border-dashed border-slate-300 space-y-1">
                 <div className="flex justify-between text-slate-705">
                   <span>SUBTOTAL</span>
-                  <span>${lastOrderPrinted.totalPriceUSD.toFixed(2)}</span>
+                  <span>{printedMoney(printedTotal)}</span>
                 </div>
+                {printedVatRate > 0 && (
                 <div className="flex justify-between text-slate-605">
-                  <span>VAT (16.00% VAT INC)</span>
-                  <span>${(lastOrderPrinted.totalPriceUSD * 0.13793).toFixed(2)}</span>
+                  <span>VAT ({printedVatRate}% VAT INC)</span>
+                  <span>{printedMoney(vatIncluded(printedTotal, printedVatRate))}</span>
                 </div>
+                )}
                 <div className="flex justify-between font-bold text-slate-950 text-xs border-t border-slate-300 pt-1">
-                  <span>TOTAL CASH USD</span>
-                  <span>${lastOrderPrinted.totalPriceUSD.toFixed(2)}</span>
+                  <span>TOTAL {printedSale.currency}</span>
+                  <span>{printedMoney(printedTotal)}</span>
                 </div>
+                {lastOrderPrinted.amountTendered !== undefined && (<>
+                  <div className="flex justify-between"><span>AMOUNT TENDERED</span><span>{printedMoney(lastOrderPrinted.amountTendered)}</span></div>
+                  <div className="flex justify-between font-bold"><span>CHANGE</span><span>{printedMoney(lastOrderPrinted.changeDue || 0)}</span></div>
+                </>)}
+                {printedSale.currency !== 'USD' && (
+                  <div className="flex justify-between text-slate-500">
+                    <span>USD {lastOrderPrinted.totalPriceUSD.toFixed(2)} at {printedSale.rate}</span>
+                  </div>
+                )}
               </div>
 
-              {/* ETR Stamp & QR */}
-              <div className="pt-3 border-t border-dashed border-slate-300 flex flex-col items-center space-y-2">
-                <div className="bg-slate-100 p-1.5 rounded-lg flex items-center justify-center border border-slate-250">
-                  {/* Visual QR simulation */}
-                  <div className="grid grid-cols-5 gap-0.5">
-                    {[...Array(25)].map((_, i) => (
-                      <div 
-                        key={i} 
-                        className={`h-1.5 w-1.5 ${(i % 3 === 0 || i % 7 === 1 || i === 0 || i === 4 || i === 20 || i === 24) ? 'bg-orange-600' : 'bg-transparent'}`} 
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="text-[7.5px] text-center space-y-0.5 text-slate-500">
-                  <span className="block font-bold">KRA FISCAL ESD Approved SIGNATURE</span>
-                  <span className="block tracking-tight text-slate-800">{generateFiscalCode("KRA-ESD", lastOrderPrinted.id)}</span>
-                  <span className="block font-bold mt-1 text-slate-850">*** THANK YOU FOR VISITING CRESCENT ***</span>
-                </div>
+              <div className="pt-3 border-t border-dashed border-slate-300 text-[7.5px] text-center text-slate-500">
+                <span className="block font-bold mt-1 text-slate-850">*** THANK YOU FOR VISITING CRESCENT ***</span>
               </div>
 
             </div>
@@ -1495,7 +1550,7 @@ export default function POS({
                 onClick={() => { setShowPOSInvoice(true); setShowPOSReceipt(false); }}
                 className="w-full py-1.5 bg-slate-800 hover:bg-slate-750 text-[11px] font-bold text-sky-400 border border-sky-900 rounded-lg flex items-center justify-center gap-1 cursor-pointer"
               >
-                <FileText className="h-3 w-3" /> Upgrade to Full A4 Fiscal Invoice
+                <FileText className="h-3 w-3" /> View Full A4 Tax Invoice
               </button>
               <div className="grid grid-cols-2 gap-2">
                 <button 
@@ -1523,7 +1578,7 @@ export default function POS({
             <div className="flex justify-between items-center pb-2 border-b border-slate-205">
               <div className="flex items-center gap-1.5 text-slate-900">
                 <FileText className="h-4 w-4 text-sky-600" />
-                <span className="text-xs font-bold text-slate-500">KRA FISCAL APPROVED BUSINESS INVOICE</span>
+                <span className="text-xs font-bold text-slate-500">BUSINESS INVOICE</span>
               </div>
               <button 
                 onClick={() => setShowPOSInvoice(false)}
@@ -1540,18 +1595,8 @@ export default function POS({
                   <span className="text-xs font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-lg">
                     Tax Invoice Document
                   </span>
-                  <h2 className="text-[17px] font-serif font-bold text-slate-900">Crescent Luxury Resort</h2>
-                  <p className="text-[11px] leading-relaxed text-slate-500">
-                    Plot 448 Luxury Coastal Atoll Drive<br />
-                    Phone: (+254) 711 002 021 | Billing: accounts@crescentresort.com<br />
-                    KRA PIN: P05118402T | VAT Reg: 052441-X
-                  </p>
-                </div>
-                
-                {/* Visual Official Stamp */}
-                <div className="border-2 border-emerald-650 text-emerald-800 p-1.5 rounded-lg text-[11px] tracking-tighter text-center rotate-3 shrink-0 font-bold bg-emerald-50">
-                  <span className="block border-b border-dashed border-emerald-300 pb-0.5">APPROVED FISCAL DEVICE</span>
-                  <span className="block text-[7px] text-slate-600 mt-0.5 font-bold">DEVICE ID: ETR-V5000-8840</span>
+                  <h2 className="text-[17px] font-serif font-bold text-slate-900">{company.name}</h2>
+                  <CompanyDetails company={company} className="text-[11px] leading-relaxed text-slate-500" />
                 </div>
               </div>
 
@@ -1560,10 +1605,7 @@ export default function POS({
                 <div className="space-y-0.5">
                   <span className="text-[11px] text-slate-400 block">BILL TO CUSTOMER</span>
                   <span className="font-bold block text-slate-900">
-                    {accommodationsPaidThisCheckout.length > 0 
-                      ? accommodationsPaidThisCheckout.map(x => x.guestName).join(', ')
-                      : `Walk-In Resident Customer (${lastOrderPrinted.tableOrRoom})`
-                    }
+                    {lastOrderPrinted.customerName || 'Walk-In Customer'}
                   </span>
                   <span className="block text-slate-505">Room Route Assigned: {lastOrderPrinted.tableOrRoom}</span>
                 </div>
@@ -1573,7 +1615,7 @@ export default function POS({
                   <span className="font-bold text-slate-900">INVOICE NO: {lastOrderPrinted.orderNumber.replace('ORD-', 'INV-')}</span>
                   <span>Date Declared: {new Date(lastOrderPrinted.timestamp).toLocaleString()}</span>
                   <span className="text-[11px] bg-slate-200 text-slate-700 px-1.5 py-0.2 rounded-lg font-bold mt-1">
-                    STATUS: PAID IN FULL
+                    STATUS: {lastOrderPrinted.guestBookingId ? 'CHARGED TO ROOM - UNPAID' : 'PAID IN FULL'}
                   </span>
                 </div>
               </div>
@@ -1583,20 +1625,20 @@ export default function POS({
                 <thead>
                   <tr className="border-b border-slate-350 text-slate-500 text-[11px]">
                     <th className="py-1.5">Line Description</th>
-                    <th className="py-1.5 text-center">Unit Price (USD)</th>
+                    <th className="py-1.5 text-center">Unit Price ({printedSale.currency})</th>
                     <th className="py-1.5 text-center">Quantity</th>
-                    <th className="py-1.5 text-right">Tax Class (16%)</th>
-                    <th className="py-1.5 text-right">Total USD</th>
+                    {printedVatRate > 0 && <th className="py-1.5 text-right">VAT ({printedVatRate}%)</th>}
+                    <th className="py-1.5 text-right">Total {printedSale.currency}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {lastOrderPrinted.items.map((itm, idx) => (
                     <tr key={idx} className="text-slate-805">
                       <td className="py-2.5 font-bold">{itm.posItem.name} {itm.notes && <span className="block text-[11px] text-slate-400 italic">[{itm.notes}]</span>}</td>
-                      <td className="py-2.5 text-center">${itm.posItem.priceUSD.toFixed(2)}</td>
+                      <td className="py-2.5 text-center">{printedLine(itm.posItem.priceUSD)}</td>
                       <td className="py-2.5 text-center">{itm.quantity}</td>
-                      <td className="py-2.5 text-right">${(itm.posItem.priceUSD * itm.quantity * 0.13793).toFixed(2)}</td>
-                      <td className="py-2.5 text-right font-bold">${(itm.posItem.priceUSD * itm.quantity).toFixed(2)}</td>
+                      {printedVatRate > 0 && <td className="py-2.5 text-right">{printedMoney(vatIncluded(lineAmount(itm.posItem.priceUSD, itm.quantity, printedSale.rate), printedVatRate))}</td>}
+                      <td className="py-2.5 text-right font-bold">{printedLine(itm.posItem.priceUSD, itm.quantity)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1605,32 +1647,30 @@ export default function POS({
               {/* Tax Breakouts & Totals summary block */}
               <div className="flex justify-end pt-2">
                 <div className="w-64 space-y-1 text-xs text-slate-650">
+                  {printedVatRate > 0 && (<>
                   <div className="flex justify-between">
                     <span>Taxable Base Subtotal:</span>
-                    <span>${(lastOrderPrinted.totalPriceUSD * 0.86207).toFixed(2)}</span>
+                    <span>{printedMoney(printedTotal - vatIncluded(printedTotal, printedVatRate))}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>VAT Standard (16.00%):</span>
-                    <span>${(lastOrderPrinted.totalPriceUSD * 0.13793).toFixed(2)}</span>
+                    <span>VAT Standard ({printedVatRate}%):</span>
+                    <span>{printedMoney(vatIncluded(printedTotal, printedVatRate))}</span>
                   </div>
+                  </>)}
                   <div className="flex justify-between border-t border-slate-300 pt-1 font-bold text-slate-900 text-[11px]">
-                    <span>Grand Settled Invoice Total:</span>
-                    <span>${lastOrderPrinted.totalPriceUSD.toFixed(2)}</span>
+                    <span>Invoice Total:</span>
+                    <span>{printedMoney(printedTotal)}</span>
                   </div>
+                  {lastOrderPrinted.amountTendered !== undefined && (<>
+                    <div className="flex justify-between"><span>Amount Tendered:</span><span>{printedMoney(lastOrderPrinted.amountTendered)}</span></div>
+                    <div className="flex justify-between"><span>Change:</span><span>{printedMoney(lastOrderPrinted.changeDue || 0)}</span></div>
+                  </>)}
+                  {printedSale.currency !== 'USD' && <div className="text-right text-slate-500">USD {lastOrderPrinted.totalPriceUSD.toFixed(2)} at {printedSale.rate}</div>}
                 </div>
               </div>
 
-              {/* Legal Note footer */}
-              <div className="pt-2 border-t border-slate-205 grid grid-cols-2 gap-4 text-[7px] text-slate-450 bg-slate-50/50 p-2 rounded-lg">
-                <div>
-                  <span className="block font-bold">VIRTUAL FISCAL STAMP INTEGRATOR:</span>
-                  <span className="block">GENUINE DIGITAL INTACT DEPUTY REGISTER</span>
-                  <span className="block font-bold text-slate-800">ETR SHA SIGNATURE: {generateFiscalCode("KRA-SIGN", lastOrderPrinted.id)}</span>
-                </div>
-                <div className="text-right flex flex-col justify-end">
-                  <span className="block">Thank you for patronizing Crescent Resort.</span>
-                  <span className="block font-bold text-slate-700">Accountability Desk Copy Verified</span>
-                </div>
+              <div className="pt-2 border-t border-slate-205 text-[11px] text-center text-slate-500">
+                Thank you for patronizing {company.name}.
               </div>
             </div>
 
@@ -1640,7 +1680,7 @@ export default function POS({
                 onClick={() => { setShowPOSReceipt(true); setShowPOSInvoice(false); }}
                 className="w-full py-1.5 bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 border border-slate-300 rounded-lg flex items-center justify-center gap-1 cursor-pointer"
               >
-                <X className="h-3 w-3" /> Convert Back to ETR Thermal Receipt view
+                <X className="h-3 w-3" /> Back to Thermal Receipt
               </button>
               <div className="grid grid-cols-2 gap-2">
                 <button 

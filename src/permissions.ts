@@ -18,11 +18,13 @@ export const PAGES: PageAccess[] = [
   { id: 'pos', label: 'Point of Sale', group: 'Operations', roles: ['Admin', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'General Manager', 'Receptionist', 'Finance'] },
   { id: 'kitchen', label: 'Kitchen', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen'] },
   { id: 'inventory', label: 'Inventory', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
+  { id: 'receiving', label: 'Goods Receiving', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
   { id: 'scheduling', label: 'Staff Roster', group: 'Operations', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
   { id: 'billing', label: 'Billing', group: 'Finance', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
   { id: 'analytics', label: 'Analytics', group: 'Finance', roles: ['Admin', 'General Manager', 'Finance'] },
   { id: 'auditlogs', label: 'Audit Logs', group: 'Admin', roles: ['Admin', 'General Manager'] },
   { id: 'users', label: 'User Management', group: 'Admin', roles: ['Admin'] },
+  { id: 'settings', label: 'Settings', group: 'Admin', roles: ['Admin'] },
 ];
 
 export const canAccess = (role: OperationalRole, tab: string): boolean =>

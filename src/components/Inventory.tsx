@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { InventoryItem, InventoryDepartment, OperationalRole, POSOrder } from '../types';
 import { uid } from '../utils';
+import InventoryImport from './InventoryImport';
 
 interface InventoryProps {
   inventory: InventoryItem[];
@@ -25,6 +26,8 @@ interface InventoryProps {
   onUpdateStock: (id: string, amount: number) => void;
   onAddInventoryItem: (item: InventoryItem) => void;
   onAddMessage: (msg: string) => void;
+  posLinkedIds: Set<string>;
+  onImportInventory: (added: InventoryItem[], updated: InventoryItem[], fileName: string) => void;
 }
 
 const DEPT_COLORS: Record<string, string> = {
@@ -43,7 +46,9 @@ export default function Inventory({
   role, 
   onUpdateStock, 
   onAddInventoryItem, 
-  onAddMessage 
+  onAddMessage,
+  posLinkedIds,
+  onImportInventory
 }: InventoryProps) {
   // Analytics & Reorder Suggestion Engine
   const usageStats = React.useMemo(() => {
@@ -226,7 +231,7 @@ export default function Inventory({
   // Filter items
   // Live search & filters (same pattern as the Dashboard roster):
   // Department, Supplier (stands in for Facility/Suite) and stock Status
-  const DEPARTMENTS: InventoryDepartment[] = ['Restaurant', 'Cafe', 'Butchery', 'Conferencing', 'Pool', 'Boma', 'Mini Island', 'General Housekeeping'];
+  const DEPARTMENTS: InventoryDepartment[] = ['Restaurant', 'Cafe', 'Butchery', 'Conferencing', 'Boma', 'Mini Island', 'General Housekeeping'];
   const supplierOptions = Array.from(new Set(
     inventory.filter(i => activeTab === 'ALL' || i.department === activeTab).map(i => i.supplier)
   )).sort();
@@ -275,6 +280,7 @@ export default function Inventory({
               {showAddForm ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
               {showAddForm ? 'Cancel Creation' : 'Add Strategic SKU'}
             </button>
+            <InventoryImport inventory={inventory} posLinkedIds={posLinkedIds} onImport={onImportInventory} />
           </div>
         )}
       </div>
@@ -326,7 +332,6 @@ export default function Inventory({
                 <option value="Cafe">Cafe (Barista Bar)</option>
                 <option value="Butchery">The Butchery Retail</option>
                 <option value="Conferencing">Conferencing Accessories</option>
-                <option value="Pool">Pool</option>
                 <option value="Boma">Boma</option>
                 <option value="Mini Island">Mini Island</option>
                 <option value="General Housekeeping">General Housekeeping Supplies</option>

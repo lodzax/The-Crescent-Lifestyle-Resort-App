@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-1.0.1}"
+VERSION="${VERSION:-$(node -p "require('./package.json').version")}"
 NODE_VERSION=22.23.5
 MYSQL_VERSION=8.4.11
 CACHE=installer/cache

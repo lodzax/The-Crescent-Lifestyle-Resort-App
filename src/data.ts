@@ -6,6 +6,7 @@ import {
   StaffSchedule, 
   BillingInvoice, 
   CurrencyRate,
+  CurrencyType,
   AuditLog
 } from './types';
 
@@ -29,13 +30,19 @@ export const CURRIC_RATES: CurrencyRate[] = [
   { code: 'ZAR', symbol: 'R', rate: 18.2, name: 'South African Rand' }
 ];
 
-// Helper to convert rate
-export function convertCurrency(amountUSD: number, target: 'USD' | 'EUR' | 'GBP' | 'KES' | 'ZAR'): { amount: number, symbol: string } {
-  const rateObj = CURRIC_RATES.find(r => r.code === target) || CURRIC_RATES[0];
-  return {
-    amount: parseFloat((amountUSD * rateObj.rate).toFixed(2)),
-    symbol: rateObj.symbol
-  };
+// Rand and Pula rates come from Admin > Settings. A currency without a rate is not offered.
+export function currencyRates(settings: { zarRate: number; bwpRate: number }): CurrencyRate[] {
+  return [
+    ...CURRIC_RATES.filter(r => r.code !== 'ZAR'),
+    { code: 'ZAR' as const, symbol: 'R', rate: settings.zarRate, name: 'South African Rand' },
+    { code: 'BWP' as const, symbol: 'P', rate: settings.bwpRate, name: 'Botswana Pula' },
+  ].filter(r => r.rate > 0);
+}
+
+// null when no rate is set for the currency, so nothing is shown rather than a wrong figure
+export function convertCurrency(amountUSD: number, target: CurrencyType, rates: CurrencyRate[]): { amount: number, symbol: string } | null {
+  const rateObj = rates.find(r => r.code === target);
+  return rateObj ? { amount: parseFloat((amountUSD * rateObj.rate).toFixed(2)), symbol: rateObj.symbol } : null;
 }
 
 // Initial Mock Bookings
@@ -348,8 +355,18 @@ const BASE_POS_ITEMS: POSItem[] = [
 ];
 
 // Entrance tickets and suite-rate payments are admissions/bookings, not stocked goods.
-export const isStockTracked = (item: Pick<POSItem, 'id' | 'department'>) =>
-  item.department !== 'Entrance' && !item.id.startsWith('ACC-');
+// Services have nothing to count: everything at the entrance and pool, and any "Service Package" elsewhere
+const SERVICE_DEPARTMENTS: string[] = ['Entrance', 'Pool'];
+export const isStockTracked = (item: Pick<POSItem, 'id' | 'department' | 'category'>) =>
+  !SERVICE_DEPARTMENTS.includes(item.department) && item.category !== 'Service Package' && !item.id.startsWith('ACC-');
+
+// Databases set up earlier still hold stock records for services; they are not part of inventory
+export function withoutServiceStock(inventory: InventoryItem[], menu: POSItem[]): InventoryItem[] {
+  const stockIds = (items: POSItem[]) => new Set(items.map(i => i.stockId || `INV-${i.id}`));
+  const counted = stockIds(menu.filter(isStockTracked));
+  const services = stockIds([...INITIAL_POS_ITEMS, ...menu].filter(i => !isStockTracked(i)));
+  return inventory.filter(i => i.department !== 'Pool' && (counted.has(i.id) || !services.has(i.id)));
+}
 
 // Inventory record that backs a POS item (one stock unit is consumed per unit sold)
 export const buildInventoryForPosItem = (item: POSItem, openingStock = 25): InventoryItem => ({

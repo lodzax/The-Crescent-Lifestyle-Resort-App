@@ -8,7 +8,7 @@ export interface UserRoleProfile {
   departments: string[];
 }
 
-export type CurrencyType = 'USD' | 'EUR' | 'GBP' | 'KES' | 'ZAR';
+export type CurrencyType = 'USD' | 'EUR' | 'GBP' | 'KES' | 'ZAR' | 'BWP';
 
 export interface CurrencyRate {
   code: CurrencyType;
@@ -20,6 +20,7 @@ export interface CurrencyRate {
 export type BookingType = 'Accommodation' | 'Conferencing' | 'Meals' | 'Weddings' | 'Parties' | 'Photo Shoot' | 'Pool' | 'Boma' | 'Mini Island' | 'Cafe' | 'Restaurant';
 
 export interface GuestBooking {
+  vatRate?: number; // VAT percent in force when recorded
   id: string;
   guestName: string;
   guestEmail: string;
@@ -52,6 +53,20 @@ export interface InventoryItem {
   lastUpdated: string;
 }
 
+// A delivery taken into stock. Kept as history: it is never edited.
+export interface GoodsReceipt {
+  id: string;
+  grnNumber: string;
+  supplier: string;
+  reference: string; // supplier's delivery note or invoice number
+  receivedDate: string; // yyyy-mm-dd
+  notes: string;
+  items: { inventoryId: string; name: string; sku: string; unit: string; quantity: number; unitCostUSD: number }[];
+  totalCostUSD: number;
+  receivedBy: string; // filled in by the server
+  timestamp: string;
+}
+
 export interface POSItem {
   id: string;
   name: string;
@@ -74,6 +89,12 @@ export interface POSOrderItem {
 export type OrderStatus = 'Pending' | 'Processing' | 'Ready for Collection' | 'Paused' | 'Served' | 'Completed';
 
 export interface POSOrder {
+  customerName?: string;
+  currency?: CurrencyType; // currency the customer was served in; totalPriceUSD stays the book value
+  exchangeRate?: number; // units of that currency per USD at the time of sale
+  amountTendered?: number; // in `currency`
+  changeDue?: number; // in `currency`
+  vatRate?: number; // VAT percent in force when sold
   id: string;
   orderNumber: string;
   department: 'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island';
@@ -102,6 +123,8 @@ export interface StaffSchedule {
 }
 
 export interface BillingInvoice {
+  exchangeRate?: number; // units of currencySelected per USD, fixed once paid
+  vatRate?: number; // VAT percent the tax was calculated at
   id: string;
   invoiceNumber: string;
   guestBookingId?: string; // If multi-service room checkout

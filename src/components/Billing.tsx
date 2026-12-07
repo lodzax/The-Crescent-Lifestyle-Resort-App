@@ -19,31 +19,44 @@ import {
   BellRing
 } from 'lucide-react';
 import { BillingInvoice, CurrencyType, OperationalRole, GuestBooking } from '../types';
-import { CURRIC_RATES, convertCurrency } from '../data';
-import { exportToCSV, generateReportPDF, uid } from '../utils';
+import { currencyRates } from '../data';
+import { billedIn, formatAmount, invoiceAmounts, invoiceCurrency } from '../invoiceMoney';
+import { effectiveVatRate, invoiceTotals, invoiceVatRate } from '../vat';
+import { uid } from '../utils';
+import * as XLSX from 'xlsx';
+import { buildInvoicePdf, buildInvoiceWorkbook } from '../invoiceExport';
+import CompanyDetails from './CompanyDetails';
+import { CompanySettings } from '../company';
 
 interface BillingProps {
+  company: CompanySettings;
   invoices: BillingInvoice[];
   bookings: GuestBooking[];
   role: OperationalRole;
-  onPayInvoice: (id: string, method: string, currency: CurrencyType) => void;
+  onPayInvoice: (id: string, method: string) => void;
+  onSetCurrency: (id: string, currency: CurrencyType) => void;
   onAddInvoice: (invoice: BillingInvoice) => void;
   onTriggerNotificationLog: (log: any) => void;
   onAddMessage: (msg: string) => void;
 }
 
 export default function Billing({ 
+  company,
   invoices, 
   bookings, 
   role, 
   onPayInvoice, 
+  onSetCurrency,
   onAddInvoice,
   onTriggerNotificationLog,
   onAddMessage
 }: BillingProps) {
+  const rates = currencyRates(company);
   // State
-  const [selectedInvoice, setSelectedInvoice] = useState<BillingInvoice | null>(invoices[0] || null);
-  const [currencyChoice, setCurrencyChoice] = useState<CurrencyType>('USD');
+  const [selectedId, setSelectedId] = useState(invoices[0]?.id || '');
+  const selectedInvoice = invoices.find(i => i.id === selectedId) || null;
+  const setSelectedInvoice = (invoice: BillingInvoice | null) => setSelectedId(invoice?.id || '');
+  const [draftCurrency, setDraftCurrency] = useState<CurrencyType>('USD');
   const [methodChoice, setMethodChoice] = useState<'Cash' | 'Card' | 'Bank Transfer' | 'Mobile Pay'>('Card');
   
   // Custom draft builder
@@ -116,6 +129,7 @@ export default function Billing({
     if (bookingMatch) {
       setInviteeName(bookingMatch.guestName);
       setInviteeEmail(bookingMatch.guestEmail);
+      setDraftCurrency(rates.some(r => r.code === bookingMatch.currencyCharged) ? bookingMatch.currencyCharged : 'USD');
       
       // Auto build items based on booking values! Deep integrated billing.
       const initialItems = [
@@ -134,8 +148,7 @@ export default function Billing({
     }
 
     const subtotal = draftItems.reduce((sum, item) => sum + item.amountUSD, 0);
-    const tax = parseFloat((subtotal * 0.16).toFixed(2)); // Standard 16% hospitality vat
-    const total = subtotal + tax;
+    const totals = invoiceTotals(subtotal, effectiveVatRate(company));
 
     const newInvoice: BillingInvoice = {
       id: uid('INV'),
@@ -144,19 +157,17 @@ export default function Billing({
       guestName: inviteeName,
       guestEmail: inviteeEmail,
       items: draftItems,
-      subtotalUSD: subtotal,
-      taxUSD: tax,
+      ...totals,
       discountUSD: 0,
-      totalUSD: total,
       currencySelected: 'USD',
-      convertedTotal: total,
+      convertedTotal: totals.totalUSD,
       paymentMethod: 'Card',
       paymentStatus: 'Draft',
       notifiedStatus: 'Not Sent',
       timestamp: new Date().toISOString()
     };
 
-    onAddInvoice(newInvoice);
+    onAddInvoice(billedIn(newInvoice, draftCurrency, rates));
     setSelectedInvoice(newInvoice);
     onAddMessage(`Draft invoice ${newInvoice.invoiceNumber} synthesized and loaded.`);
 
@@ -164,40 +175,34 @@ export default function Billing({
     setInviteeName('');
     setInviteeEmail('');
     setSelectedBookingLedgerId('');
+    setDraftCurrency('USD');
     setDraftItems([{ description: 'Accommodation Suite Rate', amountUSD: 500, source: 'Booking' }]);
     setShowInvoiceForm(false);
   };
+
+  // The open invoice, in the currency it is billed in
+  const sale = selectedInvoice ? invoiceCurrency(selectedInvoice, rates) : { currency: 'USD' as CurrencyType, rate: 1 };
+  const amounts = selectedInvoice ? invoiceAmounts(selectedInvoice, sale.rate) : { lines: [] as number[], subtotal: 0, tax: 0, discount: 0, total: 0 };
+  const billed = (n: number) => formatAmount(n, sale.currency);
 
   // Finalize settlement
   const handleSettlePayout = () => {
     if (!selectedInvoice) return;
     
     // update status to fully paid
-    onPayInvoice(selectedInvoice.id, methodChoice, currencyChoice);
-    
-    // update state in screen immediately for visual crispness
-    const targetRate = CURRIC_RATES.find(c => c.code === currencyChoice)?.rate || 1.0;
-    const conTotal = parseFloat((selectedInvoice.totalUSD * targetRate).toFixed(2));
-    
-    const updatedInvoiceLocal: BillingInvoice = {
-      ...selectedInvoice,
-      paymentStatus: 'Fully Paid',
-      paymentMethod: methodChoice,
-      currencySelected: currencyChoice,
-      convertedTotal: conTotal,
-      notifiedStatus: 'Sent Automatically'
-    };
-    setSelectedInvoice(updatedInvoiceLocal);
+    onPayInvoice(selectedInvoice.id, methodChoice);
+    const currency = sale.currency;
+    const conTotal = amounts.total;
 
     // Auto Dispatch Notification
     const alertConfirmation = {
       id: uid('NOT'),
       guestName: selectedInvoice.guestName,
       guestEmail: selectedInvoice.guestEmail,
-      triggerEvent: `Settlement Paid: ${currencyChoice}`,
+      triggerEvent: `Settlement Paid: ${currency}`,
       type: 'Email',
       subject: `The Crescent Lifestyle - Settlement Confirmation ${selectedInvoice.invoiceNumber}`,
-      body: `Dear ${selectedInvoice.guestName},\n\nThank you for choosing The Crescent Lifestyle Resort.\nYour Consolidated Invoice ${selectedInvoice.invoiceNumber} has been cleared as PAID.\n\nTransaction particulars:\nSettled: ${currencyChoice} ${conTotal.toLocaleString()}\nMethod: ${methodChoice}.\n\nAn official electronic ledger has been designated to your email.\n\nWarm regards,\nAccounts Directorate`,
+      body: `Dear ${selectedInvoice.guestName},\n\nThank you for choosing The Crescent Lifestyle Resort.\nYour Consolidated Invoice ${selectedInvoice.invoiceNumber} has been cleared as PAID.\n\nTransaction particulars:\nSettled: ${currency} ${conTotal.toLocaleString()}\nMethod: ${methodChoice}.\n\nAn official electronic ledger has been designated to your email.\n\nWarm regards,\nAccounts Directorate`,
       sentTime: new Date().toISOString(),
       status: 'Sent'
     };
@@ -205,32 +210,14 @@ export default function Billing({
     onAddMessage(`Unified billing notified! Automatic SMS & Email sent to ${selectedInvoice.guestEmail}`);
   };
 
-  // CSV single invoice download
-  const handleCSVInvoiceDownload = () => {
-    if (!selectedInvoice) return;
-    const itemsExportFormat = selectedInvoice.items.map(it => ({
-      InvoiceNumber: selectedInvoice.invoiceNumber,
-      Guest: selectedInvoice.guestName,
-      Email: selectedInvoice.guestEmail,
-      Description: it.description,
-      ServiceSource: it.source,
-      LineItemAmountUSD: it.amountUSD,
-      CurrencySelected: selectedInvoice.currencySelected,
-      FinalConvertedTotal: selectedInvoice.convertedTotal,
-      SettledMethod: selectedInvoice.paymentMethod,
-      FiscalStatus: selectedInvoice.paymentStatus
-    }));
-    exportToCSV(itemsExportFormat, `Crescent_Invoice_${selectedInvoice.invoiceNumber}`);
-    onAddMessage(`Excel CSV sheet generated for ${selectedInvoice.invoiceNumber}.`);
-  };
-
-  // PDF Simulator trigger
-  const [pdfPreviewData, setPdfPreviewData] = useState<any>(null);
-
-  const triggerPDFOverlay = () => {
-    if (!selectedInvoice) return;
-    const doc = generateReportPDF(selectedInvoice, "The Crescent Lifestyle Resort");
-    setPdfPreviewData(doc);
+  // PDF and Excel downloads, for one invoice or everything the filters show
+  const exportInvoices = (list: BillingInvoice[], format: 'pdf' | 'xlsx') => {
+    if (list.length === 0) return;
+    const label = list.length === 1 ? list[0].invoiceNumber : `Invoices_${new Date().toISOString().slice(0, 10)}`;
+    const file = `Crescent_${label.replace(/[^A-Za-z0-9_-]+/g, '_')}.${format}`;
+    if (format === 'pdf') buildInvoicePdf(list, company).save(file);
+    else XLSX.writeFile(buildInvoiceWorkbook(list, company), file);
+    onAddMessage(`Exported ${list.length} invoice(s) to ${file}.`);
   };
 
   return (
@@ -252,93 +239,6 @@ export default function Billing({
           </button>
         )}
       </div>
-
-      {/* Structured Mock PDF Report Overlay Reader */}
-      {pdfPreviewData && (
-        <div className="fixed inset-0 bg-slate-950/70 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-fade-in">
-          <div className="bg-white rounded-lg border border-slate-250 w-full max-w-2xl p-5 space-y-4 overflow-y-auto max-h-[90vh] shadow-2xl">
-            <div className="flex justify-between items-start border-b border-slate-100 pb-3">
-              <div>
-                <span className="text-[11px] font-bold text-indigo-650 block font-bold text-indigo-605">The Crescent PDF Exporter v1.4</span>
-                <h3 className="text-md font-bold text-slate-900 mt-1">{pdfPreviewData.title}</h3>
-                <p className="text-xs text-slate-400 mt-0.5">{pdfPreviewData.subtitle}</p>
-              </div>
-              <button 
-                onClick={() => setPdfPreviewData(null)}
-                className="text-xs font-bold bg-slate-100 p-1 px-1.5 rounded-lg text-slate-700 hover:bg-slate-200 cursor-pointer"
-              >
-                Close Preview
-              </button>
-            </div>
-
-            {/* Meta tags */}
-            <div className="grid grid-cols-2 p-3 bg-slate-50 border border-slate-150 rounded-lg text-[13px] gap-2">
-              <div>
-                <span className="text-slate-400 block text-[11px]">Entity / Recipient:</span>
-                <span className="text-slate-900 font-bold">{pdfPreviewData.preparedFor}</span>
-              </div>
-              <div className="text-right">
-                <span className="text-slate-400 block text-[11px]">Authorized Officer:</span>
-                <span className="text-slate-900 font-bold">{pdfPreviewData.preparedBy}</span>
-                <span className="text-xs text-slate-405 block mt-0.5">{pdfPreviewData.date}</span>
-              </div>
-            </div>
-
-            {/* Table */}
-            {pdfPreviewData.sections.map((sec: any, sIdx: number) => (
-              <div key={sIdx} className="space-y-1.5">
-                <h4 className="text-xs font-bold text-indigo-850">{sec.heading}</h4>
-                <div className="border border-slate-200 rounded-lg overflow-hidden">
-                  <table className="w-full text-left text-[11px]">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-bold">
-                        {sec.columns.map((col: string, cIdx: number) => (
-                          <th key={cIdx} className="p-2 font-bold">{col}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-150">
-                      {sec.rows.map((row: string[], rIdx: number) => (
-                        <tr key={rIdx} className="text-slate-700 hover:bg-slate-55">
-                          {row.map((cell: string, ceIdx: number) => (
-                            <td key={ceIdx} className="p-2">{cell}</td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ))}
-
-            {/* Calculations totals list */}
-            <div className="space-y-1.5 pt-3 border-t border-slate-105">
-              <h4 className="text-[11px] font-bold text-slate-450">Secured Ledger Calculations</h4>
-              <div className="bg-indigo-600 text-white p-3.5 rounded-lg space-y-1 text-[11px]">
-                {pdfPreviewData.summaryItems.map((item: any, iIdx: number) => (
-                  <div key={iIdx} className="flex justify-between items-center py-1 border-b border-slate-800/40 last:border-0 last:pt-1.5 last:text-xs last:font-bold">
-                    <span className="text-slate-400">{item.label}</span>
-                    <span className="text-indigo-400 font-bold">{item.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* PDF print button */}
-            <div className="flex justify-end gap-3 pt-1">
-              <button
-                onClick={() => {
-                  window.print();
-                  onAddMessage("Printed reporting node triggered successfully.");
-                }}
-                className="text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg flex items-center gap-1.5"
-              >
-                Trigger System Print Dialog
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Custom Invoice Form */}
       {showInvoiceForm && (
@@ -389,6 +289,20 @@ export default function Billing({
                 required
               />
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <label className="space-y-1 text-xs font-semibold text-slate-500 block">
+              Billing currency
+              <select value={draftCurrency} onChange={e => setDraftCurrency(e.target.value as CurrencyType)} className="block text-xs p-1.5 rounded-lg border border-slate-200 bg-white cursor-pointer">
+                {rates.map(r => <option key={r.code} value={r.code}>{r.code} - {r.name}</option>)}
+              </select>
+            </label>
+            <p className="text-xs text-slate-500">
+              Enter line amounts in USD. Invoice total: <strong className="text-slate-900 text-sm">
+                {formatAmount(draftItems.reduce((sum, i) => sum + Math.round(i.amountUSD * (rates.find(r => r.code === draftCurrency)?.rate || 1) * 100) / 100, 0), draftCurrency)}
+              </strong>
+            </p>
           </div>
 
           {/* Table Items list builder */}
@@ -513,9 +427,21 @@ export default function Billing({
         </div>
         <div className="flex items-center justify-between text-xs text-slate-500">
           <span>Showing <strong className="text-slate-800">{filteredInvoices.length}</strong> of {invoices.length} invoices</span>
-          {isFiltering && (
-            <button onClick={clearFilters} className="text-rose-600 hover:text-rose-800 font-semibold cursor-pointer">Clear filters</button>
-          )}
+          <div className="flex items-center gap-3 flex-wrap justify-end">
+            {isFiltering && (
+              <button onClick={clearFilters} className="text-rose-600 hover:text-rose-800 font-semibold cursor-pointer">Clear filters</button>
+            )}
+            {(['pdf', 'xlsx'] as const).map(format => (
+              <button
+                key={format}
+                onClick={() => exportInvoices(filteredInvoices, format)}
+                disabled={filteredInvoices.length === 0}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-800 font-semibold flex items-center gap-1 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" /> Export {filteredInvoices.length} as {format.toUpperCase()}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -559,7 +485,10 @@ export default function Billing({
 
                   <div className="flex justify-between items-baseline mt-2.5 pt-1.5 border-t border-slate-200/10">
                     <span className="text-[11px] opacity-70">Cleared Items: {inv.items.length}</span>
-                    <span className="text-xs font-bold">${inv.totalUSD.toLocaleString()}</span>
+                    <span className="text-xs font-bold text-right">
+                      {formatAmount(invoiceAmounts(inv, invoiceCurrency(inv, rates).rate).total, invoiceCurrency(inv, rates).currency)}
+                      {invoiceCurrency(inv, rates).currency !== 'USD' && <span className="block text-[11px] font-normal opacity-70">USD {inv.totalUSD.toFixed(2)}</span>}
+                    </span>
                   </div>
                 </div>
               );
@@ -571,6 +500,12 @@ export default function Billing({
         {selectedInvoice ? (
           <div className="lg:col-span-7 bg-white border border-slate-205 rounded-lg p-4 space-y-4 text-slate-850">
             
+            {/* Issuer, as printed on the tax invoice */}
+            <div className="pb-2 border-b border-slate-100">
+              <strong className="text-sm text-slate-900 block">{company.name}</strong>
+              <CompanyDetails company={company} className="text-[11px] text-slate-500 leading-snug break-words" />
+            </div>
+
             {/* Header info */}
             <div className="flex justify-between items-start pb-3 border-b border-slate-100 flex-wrap gap-4">
               <div>
@@ -621,7 +556,7 @@ export default function Billing({
                         {it.source}
                       </span>
                     </div>
-                    <span className=" font-bold text-slate-900">${it.amountUSD.toFixed(2)}</span>
+                    <span className=" font-bold text-slate-900">{billed(amounts.lines[idx])}</span>
                   </div>
                 ))}
               </div>
@@ -631,51 +566,48 @@ export default function Billing({
             <div className="pt-2 border-t border-slate-205 space-y-1 text-[11px]">
               <div className="flex justify-between text-slate-455">
                 <span>Subtotal Sum</span>
-                <span>${selectedInvoice.subtotalUSD.toFixed(2)}</span>
+                <span>{billed(amounts.subtotal)}</span>
               </div>
+              {selectedInvoice.taxUSD > 0 && (
               <div className="flex justify-between text-slate-455">
-                <span>State Tax / VAT (16%)</span>
-                <span>${selectedInvoice.taxUSD.toFixed(2)}</span>
+                <span>Includes VAT ({invoiceVatRate(selectedInvoice)}%)</span>
+                <span>{billed(amounts.tax)}</span>
               </div>
+              )}
               {selectedInvoice.discountUSD > 0 && (
                 <div className="flex justify-between text-red-650 font-bold">
                   <span>Loyalty Discount Deducted</span>
-                  <span>-${selectedInvoice.discountUSD.toFixed(2)}</span>
+                  <span>-{billed(amounts.discount)}</span>
                 </div>
               )}
               <div className="flex justify-between text-slate-900 font-bold text-xs border-t border-slate-205 pt-2">
-                <span>Aggregate Total due (USD)</span>
-                <span>${selectedInvoice.totalUSD.toFixed(2)}</span>
+                <span>Total ({sale.currency})</span>
+                <span>{billed(amounts.total)}</span>
               </div>
             </div>
 
-            {/* Multi-Currency converter selectors */}
-            <div className="p-3 bg-indigo-600 text-slate-101 rounded-lg gap-3 flex flex-col sm:flex-row sm:items-center justify-between">
-              
+            {/* Billing currency and settlement */}
+            <div className="p-3 bg-indigo-600 text-white rounded-lg gap-3 flex flex-col sm:flex-row sm:items-center justify-between">
               <div className="space-y-0.5">
-                <span className="text-[11px] text-slate-400 block">Multicurrency Dock Conversion</span>
-                
-                {/* Dynamically conversions values */}
+                <span className="text-[11px] text-indigo-100 block">{selectedInvoice.paymentStatus === 'Fully Paid' ? 'Paid in' : 'Amount due'}</span>
                 <div className="flex items-baseline gap-1 pt-0.5">
-                  <span className="text-md font-bold text-indigo-400">
-                    {currencyChoice === 'USD' ? '$' : 
-                     CURRIC_RATES.find(c => c.code === currencyChoice)?.symbol || ''}
-                    {(selectedInvoice.totalUSD * (CURRIC_RATES.find(c => c.code === currencyChoice)?.rate || 1.0)).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                  </span>
-                  <span className="text-[11px] text-slate-450 font-bold ml-1">{currencyChoice} CODE</span>
+                  <span className="text-md font-bold">{billed(amounts.total)}</span>
+                  <span className="text-[11px] font-bold ml-1">{sale.currency}</span>
                 </div>
-                <p className="text-[11px] text-slate-400 font-bold">1 USD = {CURRIC_RATES.find(c => c.code === currencyChoice)?.rate} {currencyChoice}</p>
+                {sale.currency !== 'USD' && (
+                  <p className="text-[11px] text-indigo-100 font-bold">USD {selectedInvoice.totalUSD.toFixed(2)} at {Number(sale.rate.toFixed(4))}</p>
+                )}
               </div>
 
               {selectedInvoice.paymentStatus !== 'Fully Paid' && (
                 <div className="flex gap-1 flex-wrap">
-                  {/* Select currency */}
                   <select
-                    value={currencyChoice}
-                    onChange={e => setCurrencyChoice(e.target.value as CurrencyType)}
+                    value={sale.currency}
+                    onChange={e => onSetCurrency(selectedInvoice.id, e.target.value as CurrencyType)}
+                    aria-label="Invoice currency"
                     className="text-xs p-1 text-white bg-slate-800 border border-slate-700 rounded-lg focus:outline-none"
                   >
-                    {CURRIC_RATES.map(curr => (
+                    {rates.map(curr => (
                       <option key={curr.code} value={curr.code}>{curr.code} ({curr.symbol})</option>
                     ))}
                   </select>
@@ -699,20 +631,17 @@ export default function Billing({
             {/* Action buttons drawer */}
             <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-2 items-center justify-between">
               <div className="flex gap-2">
-                {/* PDF */}
-                <button 
-                  onClick={triggerPDFOverlay}
+                <button
+                  onClick={() => exportInvoices([selectedInvoice], 'pdf')}
                   className="p-1.5 px-2.5 border border-slate-205 hover:bg-slate-50/50 rounded-lg text-slate-900 transition-colors text-[11px] font-medium flex items-center gap-1 cursor-pointer"
                 >
-                  <FileText className="h-3.5 w-3.5 text-slate-600" /> PDF
+                  <FileText className="h-3.5 w-3.5 text-slate-600" /> Download PDF
                 </button>
-
-                {/* Excel Export */}
-                <button 
-                  onClick={handleCSVInvoiceDownload}
+                <button
+                  onClick={() => exportInvoices([selectedInvoice], 'xlsx')}
                   className="p-1.5 px-2.5 border border-slate-205 hover:bg-slate-50/50 rounded-lg text-slate-900 transition-colors text-[11px] font-medium flex items-center gap-1 cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5 text-indigo-605" /> Excel
+                  <Download className="h-3.5 w-3.5 text-slate-600" /> Download XLSX
                 </button>
               </div>
 

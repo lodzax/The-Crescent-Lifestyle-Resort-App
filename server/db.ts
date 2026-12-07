@@ -15,6 +15,8 @@ export const COLLECTIONS = {
   invoices: { newestFirst: true },
   notifications: { newestFirst: true },
   audits: { newestFirst: true },
+  settings: { newestFirst: false },
+  goodsReceived: { newestFirst: true },
 } as const;
 export type Collection = keyof typeof COLLECTIONS;
 

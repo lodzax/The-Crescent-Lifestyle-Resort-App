@@ -33,7 +33,7 @@ import { motion, AnimatePresence } from 'motion/react';
 // Import Types
 import { 
   GuestBooking, 
-  InventoryItem, 
+  InventoryItem, CurrencyType, GoodsReceipt, 
   POSItem, 
   POSOrder, 
   StaffSchedule, 
@@ -64,19 +64,24 @@ import Login from './components/Login';
 import ChangePasswordModal from './components/ChangePasswordModal';
 import UserActivityModal from './components/UserActivityModal';
 import Kitchen from './components/Kitchen';
+import CompanySettingsPage from './components/CompanySettingsPage';
+import { CompanySettings, DEFAULT_COMPANY } from './company';
+import GoodsReceiving from './components/GoodsReceiving';
+import { billedIn } from './invoiceMoney';
+import { effectiveVatRate, invoiceTotals, withoutAddedVat } from './vat';
 
 // Helper to convert rate
-import { CURRIC_RATES, convertCurrency, isStockTracked, buildInventoryForPosItem } from './data';
+import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutServiceStock } from './data';
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', scheduling: 'Staff Roster', billing: 'Billing', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', billing: 'Billing', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
 const COLLECTION_FOR: Record<string, Collection> = {
   crescent_bookings: 'bookings', crescent_inventory: 'inventory', crescent_pos_items: 'posItems', crescent_orders: 'orders',
-  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications',
+  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings',
 };
 const POLL_MS = 3000;
 const TIMEOUT_NOTICE = 'You were signed out because of inactivity. Please sign in again.';
@@ -110,6 +115,8 @@ export default function App() {
   const revenueTrend = useMemo(() => computeRevenueTrend(orders, bookings, invoices), [orders, bookings, invoices]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
+  const [company, setCompany] = useState<CompanySettings>(DEFAULT_COMPANY);
+  const [goodsReceipts, setGoodsReceipts] = useState<GoodsReceipt[]>([]);
 
   // Signed-in user (a suspended or deleted account is signed out automatically)
   const currentUser = users.find(u => u.id === sessionUserId && u.status === 'Active') || null;
@@ -123,14 +130,16 @@ export default function App() {
   const applySnapshot = (s: Snapshot) => {
     const c = s.collections;
     setBookings(c.bookings);
-    setInventory(c.inventory);
+    setInventory(withoutServiceStock(c.inventory, c.posItems));
     setPosItems(c.posItems);
     setDeletedDefaultIds(c.posDeleted.map(d => d.id));
     setOrders(c.orders);
     setStaff(c.staff);
-    setInvoices(c.invoices);
+    setInvoices(c.invoices.map(withoutAddedVat));
     setNotifications(c.notifications);
     setAudits(c.audits);
+    setCompany({ ...DEFAULT_COMPANY, ...c.settings[0] });
+    setGoodsReceipts(c.goodsReceived);
     setUsers(s.users);
     setResetRequests(s.resetRequests);
     setSessionUserId(s.me);
@@ -203,7 +212,7 @@ export default function App() {
 
   // Bookings modification helpers
   const handleAddBooking = (newB: GuestBooking) => {
-    const updated = [newB, ...bookings];
+    const updated = [{ ...newB, vatRate: effectiveVatRate(company) }, ...bookings];
     setBookings(updated);
     persistState('crescent_bookings', updated);
     appendAuditRecord('Create Booking', newB.bookingType, `Registered reservation for ${newB.guestName} (${newB.details})`);
@@ -253,6 +262,30 @@ export default function App() {
     appendLog(`Supply asset SKU ${item.sku} commissioned into inventory.`);
   };
 
+  // Spreadsheet import: all rows are saved together
+  const handleImportInventory = (added: InventoryItem[], changed: InventoryItem[], fileName: string) => {
+    const byId = new Map(changed.map(i => [i.id, i]));
+    const updated = [...added, ...inventory.map(i => byId.get(i.id) || i)];
+    setInventory(updated);
+    persistState('crescent_inventory', updated);
+    appendAuditRecord('Import Inventory', 'Inventory', `Imported ${fileName}: ${added.length} item(s) added, ${changed.length} updated`);
+    appendLog(`Inventory import: ${added.length} added, ${changed.length} updated.`);
+  };
+
+  const handleSaveCompany = (next: CompanySettings) => {
+    setCompany(next);
+    persistState('crescent_settings', [next]);
+    appendAuditRecord('Update Settings', 'Security Admin', `Updated settings for ${next.name}: VAT ${next.vatRate}% (prices ${next.pricesIncludeVat ? 'include' : 'exclude'} VAT), 1 USD = ZAR ${next.zarRate}, BWP ${next.bwpRate || 'not set'}`);
+  };
+
+  // The server adds the received quantities to stock; the new levels arrive as soon as it confirms
+  const handleReceiveGoods = (receipt: GoodsReceipt) => {
+    setGoodsReceipts(prev => [receipt, ...prev]);
+    syncRef.current?.add('goodsReceived', receipt);
+    appendAuditRecord('Receive Goods', 'Inventory', `${receipt.grnNumber} from ${receipt.supplier}: ${receipt.items.map(i => `${i.quantity} ${i.unit} ${i.name}`).join(', ')}`);
+    appendLog(`Goods received from ${receipt.supplier} (${receipt.grnNumber}).`);
+  };
+
   // Custom POS menu items
   // A custom item is registered in inventory in the same step, so the menu and stock never drift apart
   const handleAddPosItem = (item: POSItem, openingStock = 0) => {
@@ -269,16 +302,24 @@ export default function App() {
     setPosItems(updated);
     persistState('crescent_pos_items', updated);
     appendAuditRecord('Add Menu Item', item.department, `Added custom menu item "${item.name}" at USD ${item.priceUSD.toFixed(2)}`);
-    appendLog(`Custom menu item "${item.name}" added to ${item.department} terminal and to inventory.`);
+    appendLog(`Custom menu item "${item.name}" added to ${item.department} terminal${isStockTracked(item) ? ' and to inventory' : ''}.`);
   };
 
   const handleUpdatePosItem = (item: POSItem) => {
     const before = posItems.find(i => i.id === item.id);
     if (!before) return;
-    const updated = posItems.map(i => (i.id === item.id ? item : i));
+    // A service changed into goods needs a stock record, starting at zero
+    const nowCounted = !isStockTracked(before) && isStockTracked(item);
+    const record = nowCounted ? buildInventoryForPosItem(item, 0) : null;
+    const saved = record ? { ...item, stockId: record.id } : item;
+    const updated = posItems.map(i => (i.id === item.id ? saved : i));
     setPosItems(updated);
     persistState('crescent_pos_items', updated);
-    if (item.stockId && before.name !== item.name) {
+    if (record) {
+      const updatedInv = [record, ...inventory.filter(i => i.id !== record.id)];
+      setInventory(updatedInv);
+      persistState('crescent_inventory', updatedInv);
+    } else if (item.stockId && before.name !== item.name) {
       const updatedInv = inventory.map(i => (i.id === item.stockId ? { ...i, name: item.name, lastUpdated: new Date().toISOString() } : i));
       setInventory(updatedInv);
       persistState('crescent_inventory', updatedInv);
@@ -387,17 +428,10 @@ export default function App() {
              { description: `POS Order ${order.orderNumber} - compiled from ${order.department}`, amountUSD: order.totalPriceUSD, source: `POS ${order.department}` as any }
            ];
            const subtotal = updatedInvItems.reduce((sum, item) => sum + item.amountUSD, 0);
-           const vat = parseFloat((subtotal * 0.16).toFixed(2));
+           const totals = invoiceTotals(subtotal, effectiveVatRate(company));
            const refreshedInvs = invoices.map((invoice, idx) => {
              if (idx === matchingInvoiceIndex) {
-               return {
-                 ...invoice,
-                 items: updatedInvItems,
-                 subtotalUSD: subtotal,
-                 taxUSD: vat,
-                 totalUSD: subtotal + vat,
-                 convertedTotal: subtotal + vat
-               };
+               return billedIn({ ...invoice, items: updatedInvItems, ...totals }, invoice.currencySelected, currencyRates(company));
              }
              return invoice;
            });
@@ -407,7 +441,7 @@ export default function App() {
          } else {
            // create a brand new draft invoices
            const subtotal = order.totalPriceUSD;
-           const tax = parseFloat((subtotal * 0.16).toFixed(2));
+           const totals = invoiceTotals(bMatch.totalPriceUSD + subtotal, effectiveVatRate(company));
            const newInv: BillingInvoice = {
              id: uid('INV'),
              invoiceNumber: `INV-CRES-2026-000${invoices.length + 1}`,
@@ -418,18 +452,16 @@ export default function App() {
                { description: `Initial Room Charges - ${bMatch.details}`, amountUSD: bMatch.totalPriceUSD, source: 'Booking' },
                { description: `POS Order ${order.orderNumber} ${order.department}`, amountUSD: order.totalPriceUSD, source: `POS ${order.department}` as any }
              ],
-             subtotalUSD: bMatch.totalPriceUSD + order.totalPriceUSD,
-             taxUSD: parseFloat(((bMatch.totalPriceUSD + order.totalPriceUSD) * 0.16).toFixed(2)),
+             ...totals,
              discountUSD: 0,
-             totalUSD: (bMatch.totalPriceUSD + order.totalPriceUSD) * 1.16,
              currencySelected: 'USD',
-             convertedTotal: (bMatch.totalPriceUSD + order.totalPriceUSD) * 1.16,
+             convertedTotal: totals.totalUSD,
              paymentMethod: 'Card',
              paymentStatus: 'Draft',
              notifiedStatus: 'Not Sent',
              timestamp: new Date().toISOString()
            };
-           const refreshedInvs = [newInv, ...invoices];
+           const refreshedInvs = [billedIn(newInv, bMatch.currencyCharged, currencyRates(company)), ...invoices];
            setInvoices(refreshedInvs);
            persistState('crescent_invoices', refreshedInvs);
            appendLog(`Synthesized room checkout invoice draft ${newInv.invoiceNumber} for ${bMatch.guestName}.`);
@@ -461,31 +493,28 @@ export default function App() {
     }
   };
 
+  // Choosing the billing currency of an unpaid invoice
+  const handleSetInvoiceCurrency = (id: string, currency: CurrencyType) => {
+    const updated = invoices.map(inv => inv.id === id && inv.paymentStatus !== 'Fully Paid' ? billedIn(inv, currency, currencyRates(company)) : inv);
+    setInvoices(updated);
+    persistState('crescent_invoices', updated);
+  };
+
   // Billing settlement
-  const handlePayInvoice = (id: string, method: any, currency: any) => {
-    const targetRate = CURRIC_RATES.find(c => c.code === currency)?.rate || 1.0;
-    const updated = invoices.map(inv => {
-      if (inv.id === id) {
-        const cTotal = parseFloat((inv.totalUSD * targetRate).toFixed(2));
-        
-        return {
-          ...inv,
-          paymentStatus: 'Fully Paid' as const,
-          paymentMethod: method,
-          currencySelected: currency,
-          convertedTotal: cTotal,
-          notifiedStatus: 'Sent Automatically' as const
-        };
-      }
-      return inv;
-    });
+  const handlePayInvoice = (id: string, method: any) => {
+    const updated = invoices.map(inv => inv.id === id ? {
+      ...billedIn(inv, inv.currencySelected, currencyRates(company)),
+      paymentStatus: 'Fully Paid' as const,
+      paymentMethod: method,
+      notifiedStatus: 'Sent Automatically' as const
+    } : inv);
     setInvoices(updated);
     persistState('crescent_invoices', updated);
 
     const targetInvoice = invoices.find(inv => inv.id === id);
     if (targetInvoice) {
       appendAuditRecord('Settle Invoice', 'Finance', `Cleared checkout total USD ${targetInvoice.totalUSD} via ${method}`);
-      appendLog(`Invoice ${targetInvoice.invoiceNumber} paid in full in currency ${currency}. Paid values synchronized.`);
+      appendLog(`Invoice ${targetInvoice.invoiceNumber} paid in full in currency ${targetInvoice.currencySelected}. Paid values synchronized.`);
     }
   };
 
@@ -514,10 +543,9 @@ export default function App() {
           const newPayout = (targetB.payoutAmount || 0) + amount;
           if (newPayout >= targetB.totalPriceUSD) {
             return {
-              ...inv,
+              ...billedIn(inv, currency as CurrencyType, currencyRates(company)),
               paymentStatus: 'Fully Paid' as const,
-              paymentMethod: method as any,
-              currencySelected: currency as any
+              paymentMethod: method as any
             };
           }
         }
@@ -985,6 +1013,7 @@ export default function App() {
 
                 {activeTab === 'bookings' && (
                   <Bookings 
+                    company={company}
                     bookings={bookings}
                     staff={staff}
                     role={currentRole}
@@ -996,6 +1025,7 @@ export default function App() {
 
                 {activeTab === 'pos' && (
                   <POS 
+                    company={company}
                     posItems={posItems}
                     inventory={inventory}
                     orders={orders}
@@ -1017,6 +1047,7 @@ export default function App() {
 
                 {activeTab === 'guestledger' && (
                   <GuestLedger 
+                    company={company}
                     bookings={bookings}
                     invoices={invoices}
                     orders={orders}
@@ -1043,8 +1074,14 @@ export default function App() {
                     role={currentRole}
                     onUpdateStock={handleUpdateStock}
                     onAddInventoryItem={handleAddInventoryItem}
+                    posLinkedIds={new Set(posItems.map(i => i.stockId || ''))}
+                    onImportInventory={handleImportInventory}
                     onAddMessage={appendLog}
                   />
+                )}
+
+                {activeTab === 'receiving' && (
+                  <GoodsReceiving inventory={inventory} receipts={goodsReceipts} onReceive={handleReceiveGoods} />
                 )}
 
                 {activeTab === 'scheduling' && (
@@ -1061,10 +1098,12 @@ export default function App() {
 
                 {activeTab === 'billing' && (
                   <Billing 
+                    company={company}
                     invoices={invoices}
                     bookings={bookings}
                     role={currentRole}
                     onPayInvoice={handlePayInvoice}
+                    onSetCurrency={handleSetInvoiceCurrency}
                     onAddInvoice={handleAddInvoice}
                     onTriggerNotificationLog={handleTriggerNotificationLog}
                     onAddMessage={appendLog}
@@ -1095,6 +1134,10 @@ export default function App() {
                     onUpdateUser={handleUpdateUser}
                     onDeleteUser={handleDeleteUser}
                   />
+                )}
+
+                {activeTab === 'settings' && (
+                  <CompanySettingsPage company={company} onSave={handleSaveCompany} />
                 )}
 
                 {activeTab === 'auditlogs' && (
