@@ -55,7 +55,7 @@ Function .onInit
     StrCpy $Port "8080"
   ${EndIf}
   StrCpy $Upgrade "0"
-  ${If} ${FileExists} "$APPDATA\CrescentLifestyle\config.json"
+  ${If} ${FileExists} "$APPDATA\CrescentLifestyle\installed"
     StrCpy $Upgrade "1"
   ${EndIf}
 FunctionEnd

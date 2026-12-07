@@ -168,8 +168,11 @@ log-error="$logs/mysql.log"
     # The administrator's details arrive in environment variables so the password never appears on a command line
     if ($env:CRESCENT_ADMIN_EMAIL) {
         Write-Host 'Creating the administrator account...'
-        & $Node $Server admin $ConfigFile
-        if ($LASTEXITCODE -ne 0) { throw 'Could not create the administrator account.' }
+        $ErrorActionPreference = 'Continue'
+        & $Node $Server admin $ConfigFile 2>&1 | ForEach-Object { Write-Host "$_" }
+        $exitCode = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($exitCode -ne 0) { throw 'Could not create the administrator account.' }
     }
 
     Write-Host 'Registering the application...'
@@ -177,7 +180,7 @@ log-error="$logs/mysql.log"
     $trigger = New-ScheduledTaskTrigger -AtStartup
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-        -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+        -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 255 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName $AppTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 
     # Daily database backup at 02:00 (or when the computer is next on)
@@ -197,7 +200,10 @@ log-error="$logs/mysql.log"
         Start-Sleep -Seconds 2
         try { $up = (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 5).StatusCode -eq 200 } catch { }
     }
-    if (-not $up) { throw "The application did not start. See $LogDir\server.log" }
+    if (-not $up) {
+        Get-Content (Join-Path $LogDir 'server.log') -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+        throw "The application did not start. See $LogDir\server.log"
+    }
 
     # Tell the administrator which address the other computers should use
     $lines = @('Open one of these addresses in the web browser on each client computer:', '', "  http://${env:COMPUTERNAME}:$Port")
@@ -211,6 +217,8 @@ log-error="$logs/mysql.log"
             'Open Settings > Network & Internet, select the network and change it to Private.')
     }
     Write-Utf8 (Join-Path $InstallDir 'Client addresses.txt') (($lines -join "`r`n") + "`r`n")
+    # Tells the installer that a later run is an upgrade
+    Write-Utf8 (Join-Path $DataDir 'installed') (Get-Date -Format 's')
     Write-Host 'Setup finished.'
     Stop-Transcript | Out-Null
     exit 0

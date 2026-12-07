@@ -57,8 +57,13 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS meta (k VARCHAR(32) PRIMARY KEY, v BIGINT NOT NULL)`,
 ];
 
+// MySQL 8 sends its public key to protect the password at sign-in, which mysql2 refuses to accept on an
+// unencrypted connection unless told to. Allowed only when the database is on this same computer.
 export const createPool = (db: DbConfig): Pool =>
-  mysql.createPool({ ...db, charset: 'utf8mb4', connectionLimit: 10, waitForConnections: true });
+  mysql.createPool({
+    ...db, charset: 'utf8mb4', connectionLimit: 10, waitForConnections: true,
+    allowPublicKeyRetrieval: ['127.0.0.1', 'localhost', '::1'].includes(db.host),
+  });
 
 // Every write transaction bumps the revision first. The row lock this takes makes writes run one at a time,
 // so version and stock checks cannot race, and clients can tell cheaply whether anything changed.
