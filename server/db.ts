@@ -1,0 +1,128 @@
+import crypto from 'node:crypto';
+import mysql, { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { INITIAL_INVENTORY, INITIAL_POS_ITEMS } from '../src/data';
+
+export interface DbConfig { host: string; port: number; user: string; password: string; database: string }
+
+// Collections the app keeps. `newestFirst` mirrors how the UI orders each list.
+export const COLLECTIONS = {
+  bookings: { newestFirst: true },
+  inventory: { newestFirst: true },
+  posItems: { newestFirst: false },
+  posDeleted: { newestFirst: false },
+  orders: { newestFirst: true },
+  staff: { newestFirst: true },
+  invoices: { newestFirst: true },
+  notifications: { newestFirst: true },
+  audits: { newestFirst: true },
+} as const;
+export type Collection = keyof typeof COLLECTIONS;
+
+// Documents are stored as JSON text so MySQL and MariaDB behave identically
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS records (
+     seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE,
+     collection VARCHAR(32) NOT NULL,
+     id VARCHAR(64) NOT NULL,
+     data LONGTEXT NOT NULL,
+     version INT NOT NULL DEFAULT 1,
+     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+     PRIMARY KEY (collection, id)
+   ) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`,
+  `CREATE TABLE IF NOT EXISTS users (
+     id VARCHAR(64) PRIMARY KEY,
+     name VARCHAR(120) NOT NULL,
+     email VARCHAR(190) NOT NULL UNIQUE,
+     role VARCHAR(40) NOT NULL,
+     status VARCHAR(20) NOT NULL,
+     last_login VARCHAR(40) NOT NULL DEFAULT 'Never',
+     password_salt CHAR(32) NOT NULL,
+     password_hash CHAR(128) NOT NULL,
+     password_updated VARCHAR(40) NOT NULL
+   ) CHARACTER SET utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+     token_hash CHAR(64) PRIMARY KEY,
+     user_id VARCHAR(64) NOT NULL,
+     last_active BIGINT NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS reset_requests (
+     user_id VARCHAR(64) PRIMARY KEY,
+     email VARCHAR(190) NOT NULL,
+     requested_at VARCHAR(40) NOT NULL
+   ) CHARACTER SET utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS applied_batches (
+     batch_id VARCHAR(64) PRIMARY KEY,
+     applied_at BIGINT NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS meta (k VARCHAR(32) PRIMARY KEY, v BIGINT NOT NULL)`,
+];
+
+export const createPool = (db: DbConfig): Pool =>
+  mysql.createPool({ ...db, charset: 'utf8mb4', connectionLimit: 10, waitForConnections: true });
+
+// Every write transaction bumps the revision first. The row lock this takes makes writes run one at a time,
+// so version and stock checks cannot race, and clients can tell cheaply whether anything changed.
+export async function write<T>(pool: Pool, fn: (c: PoolConnection) => Promise<T>): Promise<T> {
+  const c = await pool.getConnection();
+  try {
+    await c.beginTransaction();
+    await c.query("UPDATE meta SET v = v + 1 WHERE k = 'rev'");
+    const result = await fn(c);
+    await c.commit();
+    return result;
+  } catch (e) {
+    await c.rollback();
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+export const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+
+export const hashPassword = (password: string, salt: string) => crypto.scryptSync(password, salt, 64).toString('hex');
+
+export function passwordColumns(password: string) {
+  const password_salt = crypto.randomBytes(16).toString('hex');
+  return { password_salt, password_hash: hashPassword(password, password_salt), password_updated: new Date().toISOString() };
+}
+
+export const insertRecord = (c: PoolConnection | Pool, collection: Collection, doc: { id: string }) =>
+  c.query('INSERT INTO records (collection, id, data) VALUES (?, ?, ?)', [collection, doc.id, JSON.stringify(doc)]);
+
+// Creates tables, then loads the starting menu and stock list on a brand-new database (no bookings, guests or orders)
+export async function initSchema(pool: Pool) {
+  for (const sql of SCHEMA) await pool.query(sql);
+  const [rows] = await pool.query<RowDataPacket[]>("SELECT v FROM meta WHERE k = 'rev'");
+  if (rows.length > 0) return;
+  const c = await pool.getConnection();
+  try {
+    await c.beginTransaction();
+    for (const item of INITIAL_POS_ITEMS) await insertRecord(c, 'posItems', item);
+    // Stock starts at zero: the real quantities have to be counted and entered by the resort
+    for (const item of [...INITIAL_INVENTORY].reverse()) {
+      await insertRecord(c, 'inventory', { ...item, stock: 0, lastUpdated: new Date().toISOString() } as { id: string });
+    }
+    await c.query("INSERT INTO meta (k, v) VALUES ('rev', 1)");
+    await c.commit();
+  } catch (e) {
+    await c.rollback();
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+// Creates the first administrator, or resets that account's password if the email already exists
+export async function upsertAdmin(pool: Pool, name: string, email: string, password: string) {
+  const p = passwordColumns(password);
+  await write(pool, async c => {
+    await c.query(
+      `INSERT INTO users (id, name, email, role, status, password_salt, password_hash, password_updated)
+       VALUES (?, ?, ?, 'Admin', 'Active', ?, ?, ?)
+       ON DUPLICATE KEY UPDATE role = 'Admin', status = 'Active', password_salt = VALUES(password_salt),
+         password_hash = VALUES(password_hash), password_updated = VALUES(password_updated)`,
+      [newId('USR'), name, email.toLowerCase(), p.password_salt, p.password_hash, p.password_updated],
+    );
+  });
+}

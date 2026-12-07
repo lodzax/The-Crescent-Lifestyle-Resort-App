@@ -5,12 +5,22 @@ import {
   POSOrder, 
   StaffSchedule, 
   BillingInvoice, 
-  RevenueTrendPoint, 
   CurrencyRate,
   AuditLog
 } from './types';
 
 // Currencies
+// Older saved data stored payoutAmount as the booking total converted into the charged currency,
+// instead of the USD amount actually paid. Detect that and rebuild the paid amount from paidStatus.
+export function normalizeBookingPayout<T extends { totalPriceUSD: number; currencyCharged: any; payoutAmount: number; paidStatus?: string }>(b: T): T {
+  const rate = CURRIC_RATES.find(r => r.code === b.currencyCharged)?.rate ?? 1;
+  const convertedTotal = parseFloat((b.totalPriceUSD * rate).toFixed(2));
+  const looksConverted = rate !== 1 && Math.abs((b.payoutAmount || 0) - convertedTotal) < 0.01;
+  if (!looksConverted) return b;
+  const paid = b.paidStatus === 'Paid' ? b.totalPriceUSD : b.paidStatus === 'Partial' ? parseFloat((b.totalPriceUSD / 2).toFixed(2)) : 0;
+  return { ...b, payoutAmount: paid };
+}
+
 export const CURRIC_RATES: CurrencyRate[] = [
   { code: 'USD', symbol: '$', rate: 1.0, name: 'US Dollar' },
   { code: 'EUR', symbol: '€', rate: 0.92, name: 'Euro' },
@@ -59,7 +69,7 @@ export const INITIAL_BOOKINGS: GuestBooking[] = [
     status: 'Confirmed',
     totalPriceUSD: 14800.00,
     currencyCharged: 'GBP',
-    payoutAmount: 11544.00,
+    payoutAmount: 7400.00,
     paidStatus: 'Partial',
     assignedStaffId: 'S001',
     timestamp: '2025-11-12T09:15:00Z'
@@ -93,7 +103,7 @@ export const INITIAL_BOOKINGS: GuestBooking[] = [
     status: 'Confirmed',
     totalPriceUSD: 1200.00,
     currencyCharged: 'EUR',
-    payoutAmount: 1104.00,
+    payoutAmount: 1200.00,
     paidStatus: 'Paid',
     assignedStaffId: 'S004',
     timestamp: '2026-06-10T16:00:00Z'
@@ -110,7 +120,7 @@ export const INITIAL_BOOKINGS: GuestBooking[] = [
     status: 'Pending',
     totalPriceUSD: 3800.00,
     currencyCharged: 'ZAR',
-    payoutAmount: 69160.00,
+    payoutAmount: 0,
     paidStatus: 'Unpaid',
     assignedStaffId: 'S001',
     timestamp: '2026-06-17T11:22:00Z'
@@ -127,7 +137,7 @@ export const INITIAL_BOOKINGS: GuestBooking[] = [
     status: 'Confirmed',
     totalPriceUSD: 850.00,
     currencyCharged: 'KES',
-    payoutAmount: 110075.00,
+    payoutAmount: 850.00,
     paidStatus: 'Paid',
     assignedStaffId: 'S003',
     timestamp: '2026-06-16T18:40:00Z'
@@ -144,7 +154,7 @@ export const INITIAL_BOOKINGS: GuestBooking[] = [
     status: 'Pending',
     totalPriceUSD: 1950.00,
     currencyCharged: 'GBP',
-    payoutAmount: 1521.00,
+    payoutAmount: 0,
     paidStatus: 'Unpaid',
     assignedStaffId: 'S001',
     timestamp: '2026-06-17T14:32:00Z'
@@ -161,7 +171,7 @@ export const INITIAL_BOOKINGS: GuestBooking[] = [
     status: 'Pending',
     totalPriceUSD: 3100.00,
     currencyCharged: 'ZAR',
-    payoutAmount: 56420.00,
+    payoutAmount: 1550.00,
     paidStatus: 'Partial',
     assignedStaffId: 'S004',
     timestamp: '2026-06-18T09:15:00Z'
@@ -186,7 +196,7 @@ export const INITIAL_BOOKINGS: GuestBooking[] = [
 ];
 
 // Initial Core Inventory Items
-export const INITIAL_INVENTORY: InventoryItem[] = [
+const BASE_INVENTORY: InventoryItem[] = [
   // Restaurant Items
   {
     id: 'INV001',
@@ -290,7 +300,7 @@ export const INITIAL_INVENTORY: InventoryItem[] = [
 ];
 
 // Initial POS Items
-export const INITIAL_POS_ITEMS: POSItem[] = [
+const BASE_POS_ITEMS: POSItem[] = [
   // Restaurant
   { id: 'POS001', name: 'Filet Mignon with Truffle Butter', category: 'Main Course', priceUSD: 65.00, department: 'Restaurant', stockId: 'INV001', available: true },
   { id: 'POS002', name: 'Alaskan King Crab Legs', category: 'Main Course', priceUSD: 85.00, department: 'Restaurant', available: true },
@@ -311,7 +321,57 @@ export const INITIAL_POS_ITEMS: POSItem[] = [
   
   // Conferencing Extra add-ons
   { id: 'POS013', name: 'Corporate Hot Lunch Buffet (Per PAX)', category: 'Conferencing Pack', priceUSD: 35.00, department: 'Conferencing', available: true },
-  { id: 'POS014', name: 'AV Tech Equipment Hire Daypack', category: 'Conferencing Pack', priceUSD: 250.00, department: 'Conferencing', available: true }
+  { id: 'POS014', name: 'AV Tech Equipment Hire Daypack', category: 'Conferencing Pack', priceUSD: 250.00, department: 'Conferencing', available: true },
+
+  // Pool
+  { id: 'POOL001', name: 'Pool Day Pass - Adult', category: 'Service Package', priceUSD: 10.00, department: 'Pool', available: true },
+  { id: 'POOL002', name: 'Pool Day Pass - Child', category: 'Service Package', priceUSD: 6.00, department: 'Pool', available: true },
+  { id: 'POOL003', name: 'Poolside Cabana Hire (Per Day)', category: 'Service Package', priceUSD: 25.00, department: 'Pool', available: true },
+  { id: 'POOL004', name: 'Poolside Cocktail', category: 'Beverage', priceUSD: 12.00, department: 'Pool', available: true },
+
+  // Boma
+  { id: 'BOMA001', name: 'Boma Dinner Buffet (Per PAX)', category: 'Main Course', priceUSD: 40.00, department: 'Boma', available: true },
+  { id: 'BOMA002', name: 'Nyama Choma Platter', category: 'Main Course', priceUSD: 55.00, department: 'Boma', available: true },
+  { id: 'BOMA003', name: 'Fireside Private Table (Up to 6)', category: 'Service Package', priceUSD: 80.00, department: 'Boma', available: true },
+  { id: 'BOMA004', name: 'Traditional Brew Round', category: 'Beverage', priceUSD: 8.00, department: 'Boma', available: true },
+
+  // Mini Island
+  { id: 'ISL001', name: 'Island Boat Transfer (Per PAX)', category: 'Service Package', priceUSD: 30.00, department: 'Mini Island', available: true },
+  { id: 'ISL002', name: 'Sunset Picnic Package for Two', category: 'Service Package', priceUSD: 120.00, department: 'Mini Island', available: true },
+  { id: 'ISL003', name: 'Private Island Day Hire', category: 'Service Package', priceUSD: 500.00, department: 'Mini Island', available: true },
+  { id: 'ISL004', name: 'Champagne Picnic Add-on', category: 'Beverage', priceUSD: 75.00, department: 'Mini Island', available: true },
+
+  // Entrance Gate tickets
+  { id: 'ENT-ADULT', name: 'Entrance - Adult', category: 'Entrance Fee', priceUSD: 5.00, department: 'Entrance', available: true },
+  { id: 'ENT-CHILD', name: 'Entrance - Child (9-17 yrs)', category: 'Entrance Fee', priceUSD: 3.00, department: 'Entrance', available: true },
+  { id: 'ENT-UNDER9', name: 'Entrance - Child (under 9)', category: 'Entrance Fee', priceUSD: 0.00, department: 'Entrance', available: true }
+];
+
+// Entrance tickets and suite-rate payments are admissions/bookings, not stocked goods.
+export const isStockTracked = (item: Pick<POSItem, 'id' | 'department'>) =>
+  item.department !== 'Entrance' && !item.id.startsWith('ACC-');
+
+// Inventory record that backs a POS item (one stock unit is consumed per unit sold)
+export const buildInventoryForPosItem = (item: POSItem, openingStock = 25): InventoryItem => ({
+  id: `INV-${item.id}`,
+  name: item.name,
+  sku: `POS-${item.id}`.toUpperCase(),
+  department: item.department as InventoryItem['department'],
+  stock: openingStock,
+  minStockLevel: Math.max(1, Math.round(openingStock * 0.2)),
+  unit: 'units',
+  unitCostUSD: Math.round(item.priceUSD * 0.4 * 100) / 100,
+  supplier: 'POS Menu (auto-registered)',
+  lastUpdated: new Date().toISOString()
+});
+
+// Every sellable default POS item links to inventory; missing records are generated.
+export const INITIAL_POS_ITEMS: POSItem[] = BASE_POS_ITEMS.map(i =>
+  isStockTracked(i) && !i.stockId ? { ...i, stockId: `INV-${i.id}` } : i
+);
+export const INITIAL_INVENTORY: InventoryItem[] = [
+  ...BASE_INVENTORY,
+  ...INITIAL_POS_ITEMS.filter(i => i.stockId === `INV-${i.id}`).map(i => buildInventoryForPosItem(i))
 ];
 
 // Initial POS Active Orders
@@ -324,7 +384,7 @@ export const INITIAL_ORDERS: POSOrder[] = [
       { posItem: INITIAL_POS_ITEMS[0], quantity: 2, notes: 'Medium rare both' },
       { posItem: INITIAL_POS_ITEMS[4], quantity: 1, notes: 'Served pre-chilled' }
     ],
-    status: 'Cooking',
+    status: 'Processing',
     tableOrRoom: 'Table 14 - Terrace',
     totalPriceUSD: 185.00,
     guestBookingId: 'B001', // Archibald room billing
@@ -422,40 +482,6 @@ export const INITIAL_INVOICES: BillingInvoice[] = [
     notifiedStatus: 'Not Sent',
     timestamp: '2026-06-19T01:10:00Z'
   }
-];
-
-// Revenue trend (Daily Revenue Trends Analytics Module - 30 Day Chronological ledger)
-export const INITIAL_REVENUE_TREND: RevenueTrendPoint[] = [
-  { date: '2026-05-21', accommodationRevUSD: 3000, posRevUSD: 1000, eventsRevUSD: 2500, totalRevUSD: 6500 },
-  { date: '2026-05-22', accommodationRevUSD: 3200, posRevUSD: 1100, eventsRevUSD: 3000, totalRevUSD: 7300 },
-  { date: '2026-05-23', accommodationRevUSD: 3100, posRevUSD: 1050, eventsRevUSD: 4000, totalRevUSD: 8150 },
-  { date: '2026-05-24', accommodationRevUSD: 3500, posRevUSD: 1200, eventsRevUSD: 4500, totalRevUSD: 9200 },
-  { date: '2026-05-25', accommodationRevUSD: 3400, posRevUSD: 1150, eventsRevUSD: 3200, totalRevUSD: 7750 },
-  { date: '2026-05-26', accommodationRevUSD: 3800, posRevUSD: 1300, eventsRevUSD: 4100, totalRevUSD: 9200 },
-  { date: '2026-05-27', accommodationRevUSD: 4000, posRevUSD: 1350, eventsRevUSD: 4800, totalRevUSD: 10150 },
-  { date: '2026-05-28', accommodationRevUSD: 4100, posRevUSD: 1400, eventsRevUSD: 5000, totalRevUSD: 10500 },
-  { date: '2026-05-29', accommodationRevUSD: 4300, posRevUSD: 1450, eventsRevUSD: 5500, totalRevUSD: 11250 },
-  { date: '2026-05-30', accommodationRevUSD: 4500, posRevUSD: 1500, eventsRevUSD: 6000, totalRevUSD: 12000 },
-  { date: '2026-05-31', accommodationRevUSD: 4800, posRevUSD: 1600, eventsRevUSD: 6500, totalRevUSD: 12900 },
-  { date: '2026-06-01', accommodationRevUSD: 5000, posRevUSD: 1650, eventsRevUSD: 7000, totalRevUSD: 13650 },
-  { date: '2026-06-02', accommodationRevUSD: 4900, posRevUSD: 1550, eventsRevUSD: 5200, totalRevUSD: 11650 },
-  { date: '2026-06-03', accommodationRevUSD: 5200, posRevUSD: 1700, eventsRevUSD: 5800, totalRevUSD: 12700 },
-  { date: '2026-06-04', accommodationRevUSD: 5300, posRevUSD: 1800, eventsRevUSD: 6200, totalRevUSD: 13300 },
-  { date: '2026-06-05', accommodationRevUSD: 5500, posRevUSD: 1900, eventsRevUSD: 6800, totalRevUSD: 14200 },
-  { date: '2026-06-06', accommodationRevUSD: 5800, posRevUSD: 2000, eventsRevUSD: 7500, totalRevUSD: 15300 },
-  { date: '2026-06-07', accommodationRevUSD: 6000, posRevUSD: 2100, eventsRevUSD: 8200, totalRevUSD: 16300 },
-  { date: '2026-06-08', accommodationRevUSD: 6200, posRevUSD: 2200, eventsRevUSD: 9000, totalRevUSD: 17400 },
-  { date: '2026-06-09', accommodationRevUSD: 6100, posRevUSD: 2150, eventsRevUSD: 8500, totalRevUSD: 16750 },
-  { date: '2026-06-10', accommodationRevUSD: 6400, posRevUSD: 2300, eventsRevUSD: 9800, totalRevUSD: 18500 },
-  { date: '2026-06-11', accommodationRevUSD: 6600, posRevUSD: 2400, eventsRevUSD: 11000, totalRevUSD: 20000 },
-  { date: '2026-06-12', accommodationRevUSD: 6800, posRevUSD: 2500, eventsRevUSD: 11500, totalRevUSD: 20800 },
-  { date: '2026-06-13', accommodationRevUSD: 3600, posRevUSD: 1200, eventsRevUSD: 4500, totalRevUSD: 9300 },
-  { date: '2026-06-14', accommodationRevUSD: 4200, posRevUSD: 1450, eventsRevUSD: 5200, totalRevUSD: 10850 },
-  { date: '2026-06-15', accommodationRevUSD: 5900, posRevUSD: 1600, eventsRevUSD: 3400, totalRevUSD: 10900 },
-  { date: '2026-06-16', accommodationRevUSD: 4800, posRevUSD: 1950, eventsRevUSD: 8500, totalRevUSD: 15250 },
-  { date: '2026-06-17', accommodationRevUSD: 6400, posRevUSD: 2300, eventsRevUSD: 12000, totalRevUSD: 20700 },
-  { date: '2026-06-18', accommodationRevUSD: 7200, posRevUSD: 2850, eventsRevUSD: 15000, totalRevUSD: 25050 },
-  { date: '2026-06-19', accommodationRevUSD: 9500, posRevUSD: 3400, eventsRevUSD: 18200, totalRevUSD: 31100 }
 ];
 
 // Initial Auditing Logs

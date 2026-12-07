@@ -1,3 +1,4 @@
+import Pagination, { usePagination } from './Pagination';
 import React, { useState } from 'react';
 import { 
   ShieldAlert, 
@@ -13,7 +14,9 @@ import {
   FileText,
   BookmarkCheck,
   AlertCircle,
-  FolderOpen
+  FolderOpen,
+  Download,
+  X
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -25,6 +28,7 @@ import {
   Tooltip 
 } from 'recharts';
 import { AuditLog, OperationalRole } from '../types';
+import { exportToCSV } from '../utils';
 
 interface AuditLogsProps {
   audits: AuditLog[];
@@ -47,6 +51,8 @@ export default function AuditLogs({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
   const [selectedRole, setSelectedRole] = useState<string>('ALL');
+  const [selectedUser, setSelectedUser] = useState<string>('ALL');
+  const [selectedAction, setSelectedAction] = useState<string>('ALL');
   
   // Form state for custom logs
   const [showAddModal, setShowAddModal] = useState(false);
@@ -77,11 +83,11 @@ export default function AuditLogs({
         <div className="p-3 bg-red-100 rounded-full text-red-650 mb-4">
           <ShieldAlert className="h-10 w-10 text-red-600" />
         </div>
-        <h3 className="text-base font-bold text-slate-900 uppercase tracking-widest font-mono">Access Restriction</h3>
+        <h3 className="text-base font-bold text-slate-900">Access Restriction</h3>
         <p className="text-xs text-slate-500 font-sans mt-2 max-w-sm">
           Accessing the Crescent Operational Audit Log Ledger requires high-tier **Security Clearance / Management Credentials**.
         </p>
-        <p className="text-[10px] text-red-500 font-mono mt-4 bg-red-50 border border-red-100 px-3 py-1 rounded">
+        <p className="text-xs text-red-500 mt-4 bg-red-50 border border-red-100 px-3 py-1 rounded-lg">
           Required Roles: Admin / General Manager. Current Role: {role}
         </p>
       </div>
@@ -126,197 +132,121 @@ export default function AuditLogs({
       };
     });
 
-  // Extract list of departments and roles for the filter dropdowns dynamically
-  const departmentsList = Array.from(new Set(audits.map(log => log.department || 'Unspecified')));
-  const rolesList = Array.from(new Set(audits.map(log => log.userRole)));
+  // Live search & filters (same pattern as the Dashboard roster):
+  // Department, Action (stands in for Facility/Suite) and Role clearance (stands in for Status)
+  const deptOf = (log: AuditLog) => log.department || 'Unspecified';
+  const departmentsList = Array.from(new Set(audits.map(deptOf))).sort();
+  const actionsList = Array.from(new Set(
+    audits.filter(log => selectedDept === 'ALL' || deptOf(log) === selectedDept).map(log => log.action)
+  )).sort();
+  const rolesList = Array.from(new Set(audits.map(log => log.userRole))).sort();
+  const usersList = Array.from(new Set(audits.map(log => log.userName))).sort();
+  const isFiltering = searchTerm.trim() !== '' || selectedDept !== 'ALL' || selectedAction !== 'ALL' || selectedRole !== 'ALL' || selectedUser !== 'ALL';
+  const clearFilters = () => { setSearchTerm(''); setSelectedDept('ALL'); setSelectedAction('ALL'); setSelectedRole('ALL'); setSelectedUser('ALL'); };
+  const selectCls = (active: boolean) =>
+    `min-w-0 text-sm py-2 px-2.5 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-300 ${active ? 'border-indigo-400 bg-indigo-50 text-indigo-700 font-medium' : 'border-slate-200 bg-white text-slate-700'}`;
 
-  // Filter logs based on search term and dropdown selections
   const filteredAudits = audits.filter(log => {
-    const matchesSearch = 
-      log.userName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.action.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.details.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.id.toLowerCase().includes(searchTerm.toLowerCase());
-
-    const matchesDept = selectedDept === 'ALL' || log.department === selectedDept;
+    const q = searchTerm.trim().toLowerCase();
+    const matchesSearch = !q || [log.userName, log.userRole, log.action, deptOf(log), log.details, log.id]
+      .some(v => (v || '').toLowerCase().includes(q));
+    const matchesDept = selectedDept === 'ALL' || deptOf(log) === selectedDept;
+    const matchesAction = selectedAction === 'ALL' || log.action === selectedAction;
     const matchesRole = selectedRole === 'ALL' || log.userRole === selectedRole;
-
-    return matchesSearch && matchesDept && matchesRole;
+    const matchesUser = selectedUser === 'ALL' || log.userName === selectedUser;
+    return matchesSearch && matchesDept && matchesAction && matchesRole && matchesUser;
   });
+
+  // Exports every row matching the current filters (all pages), newest first
+  const handleExport = () => {
+    if (filteredAudits.length === 0) return;
+    const rows = [...filteredAudits].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+    exportToCSV(
+      rows.map(l => ({
+        'Log ID': l.id,
+        Timestamp: l.timestamp,
+        User: l.userName,
+        'User ID': l.userId,
+        Role: l.userRole,
+        Department: l.department,
+        Action: l.action,
+        Details: l.details,
+      })),
+      `Crescent_Audit_Logs_${new Date().toISOString().slice(0, 10)}`
+    );
+    onAddAudit('Export Audit Logs', 'Security Admin', `Exported ${rows.length} audit record${rows.length === 1 ? '' : 's'} to CSV${isFiltering ? ' (filtered view)' : ''}`);
+    onAddMessage(`Audit ledger exported: ${rows.length} records.`);
+  };
+
+  const pg = usePagination(filteredAudits, [searchTerm, selectedDept, selectedAction, selectedRole, selectedUser].join('|'), 'crescent_pagesize_audit');
 
   return (
     <div className="space-y-4">
       {/* Title Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5 rounded-2xl bg-gradient-to-r from-brand-900 via-brand-800 to-brand-700 border-b-4 border-gold-300 text-white shadow-lg">
         <div>
-          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
-            <Fingerprint className="h-4.5 w-4.5 text-teal-600" /> Executive Security Audit Ledger
+          <h2 className="text-xl font-bold text-white flex items-center gap-1.5">
+            <Fingerprint className="h-4.5 w-4.5 text-white" /> Executive Security Audit Ledger
           </h2>
-          <p className="text-[10px] text-slate-500 font-mono">Immutable operation tracker of personnel alterations, cash adjustments and compliance logs</p>
+          <p className="text-sm text-white/85">Immutable operation tracker of personnel alterations, cash adjustments and compliance logs</p>
         </div>
         <div className="flex items-center gap-1.5">
           <button
+            onClick={handleExport}
+            disabled={filteredAudits.length === 0}
+            title={filteredAudits.length === 0 ? 'Nothing to export' : `Download ${filteredAudits.length} record${filteredAudits.length === 1 ? '' : 's'} as CSV`}
+            className="px-2.5 py-1 text-xs font-bold text-white bg-white/20 hover:bg-white/30 disabled:opacity-40 disabled:cursor-not-allowed border border-white/30 rounded-lg flex items-center gap-1 transition-all shadow-xs cursor-pointer"
+          >
+            <Download className="h-3 w-3" /> Export CSV ({filteredAudits.length})
+          </button>
+          <button
             onClick={() => setShowAddModal(true)}
-            className="px-2.5 py-1 text-[10px] font-mono font-bold text-white bg-slate-900 hover:bg-slate-800 rounded flex items-center gap-1 transition-all shadow-xs cursor-pointer"
+            className="px-2.5 py-1 text-xs font-bold text-white bg-white/20 hover:bg-white/30 border border-white/30 rounded-lg flex items-center gap-1 transition-all shadow-xs cursor-pointer"
           >
             <Plus className="h-3 w-3" /> Insert Audit Note
           </button>
         </div>
       </div>
 
-      {/* SUMMARY VIEWS SECTION */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        
-        {/* Department Action Groups */}
-        <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div>
-            <h3 className="text-xs font-bold uppercase tracking-widest text-slate-700 mb-3 flex items-center gap-1.5 font-mono">
-              <BookmarkCheck className="h-3.5 w-3.5 text-teal-600" /> Grouped By Department
-            </h3>
-            
-            {deptSummary.length === 0 ? (
-              <div className="py-8 text-center text-[11px] text-slate-400 font-mono border border-dashed border-slate-100 rounded">
-                No departmental summary records analyzed yet.
-              </div>
-            ) : (
-              <div className="space-y-3.5 max-h-[150px] overflow-y-auto pr-1">
-                {deptSummary.map(dept => (
-                  <div key={dept.name} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between font-mono text-[11px]">
-                      <span className="font-semibold text-slate-800">{dept.name}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-slate-500">({dept.count} logs)</span>
-                        <span className="bg-slate-100 text-slate-700 px-1 py-0.2 rounded font-bold">{dept.percentage}%</span>
-                      </div>
-                    </div>
-                    <div className="w-full bg-slate-100 rounded-full h-1.5">
-                      <div 
-                        className="bg-teal-600 h-1.5 rounded-full transition-all duration-500" 
-                        style={{ width: `${dept.percentage}%` }}
-                      ></div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          
-          <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-550 font-mono">
-            <span>Total Logged Incidents: <strong className="text-slate-900 font-mono">{totalLogs}</strong></span>
-            <span className="text-emerald-600 flex items-center gap-0.5">🔒 SECURE ENCRYPTED</span>
-          </div>
-        </div>
-
-        {/* Daily Activity Volume Bar Chart */}
-        <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs">
-          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-700 mb-3 flex items-center gap-1.5 font-mono">
-            <BarChart2 className="h-3.5 w-3.5 text-teal-600" /> Daily Activity Volume
-          </h3>
-          
-          {dailyChartData.length === 0 ? (
-            <div className="h-[142px] flex items-center justify-center text-[11px] text-slate-400 font-mono border border-dashed border-slate-100 rounded">
-              No daily audit trend points generated.
-            </div>
-          ) : (
-            <div className="h-[142px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={dailyChartData} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                  <XAxis 
-                    dataKey="formattedDate" 
-                    tick={{ fontSize: 9, fontFamily: 'monospace', fill: '#64748b' }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis 
-                    tick={{ fontSize: 9, fontFamily: 'monospace', fill: '#64748b' }}
-                    axisLine={false}
-                    tickLine={false}
-                    allowDecimals={false}
-                  />
-                  <Tooltip 
-                    contentStyle={{ 
-                      fontSize: '10px', 
-                      fontFamily: 'monospace', 
-                      backgroundColor: '#1e293b', 
-                      color: '#fff', 
-                      borderRadius: '4px',
-                      border: 'none',
-                      padding: '4px 8px'
-                    }}
-                    labelStyle={{ color: '#94a3b8', fontWeight: 'bold' }}
-                    itemStyle={{ color: '#2dd4bf' }}
-                    cursor={{ fill: '#f8fafc' }}
-                  />
-                  <Bar dataKey="volume" fill="#0d9488" radius={[2, 2, 0, 0]} barSize={25} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
-      </div>
-
-      {/* FILTER & TRAISE TOOLBAR */}
-      <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-col md:flex-row items-center gap-2">
-        {/* Search Input */}
-        <div className="relative w-full md:w-72">
-          <span className="absolute inset-y-0 left-0 flex items-center pl-2.5">
-            <Search className="h-3.5 w-3.5 text-slate-400" />
-          </span>
+      {/* Live search & filters */}
+      <div className="bg-white p-3 rounded-xl border border-slate-200/70 shadow-sm space-y-2">
+        <div className="relative">
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-indigo-400" />
           <input
             type="text"
-            placeholder="Search by action, user or details..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full text-xs pl-8 pr-2.5 py-1.5 bg-white border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-teal-500 focus:border-teal-500 font-sans"
+            placeholder="Search user, action, department, details, log ID..."
+            className="w-full text-sm pl-9 pr-8 py-2 rounded-lg border border-slate-200 bg-gradient-to-r from-indigo-50/60 to-white focus:outline-none focus:ring-2 focus:ring-indigo-300"
           />
-        </div>
-
-        {/* Filters */}
-        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto md:ml-auto">
-          {/* Department Filter */}
-          <div className="flex items-center gap-1">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 font-mono">Dept:</span>
-            <select
-              value={selectedDept}
-              onChange={(e) => setSelectedDept(e.target.value)}
-              className="text-xs p-1 px-1.5 bg-white border border-slate-200 rounded focus:outline-none cursor-pointer font-mono"
-            >
-              <option value="ALL">All Departments</option>
-              {departmentsList.map(dept => (
-                <option key={dept} value={dept}>{dept}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Role Filter */}
-          <div className="flex items-center gap-1">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 font-mono">Access:</span>
-            <select
-              value={selectedRole}
-              onChange={(e) => setSelectedRole(e.target.value)}
-              className="text-xs p-1 px-1.5 bg-white border border-slate-200 rounded focus:outline-none cursor-pointer font-mono"
-            >
-              <option value="ALL">All Clearances</option>
-              {rolesList.map(uRole => (
-                <option key={uRole} value={uRole}>{uRole}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Reset Filters */}
-          {(searchTerm || selectedDept !== 'ALL' || selectedRole !== 'ALL') && (
-            <button
-              onClick={() => {
-                setSearchTerm('');
-                setSelectedDept('ALL');
-                setSelectedRole('ALL');
-              }}
-              className="px-2 py-1 text-[10px] bg-slate-200 hover:bg-slate-300 rounded font-mono font-medium flex items-center gap-1 text-slate-700 cursor-pointer"
-            >
-              <RefreshCw className="h-2.5 w-2.5" /> Clear
+          {searchTerm && (
+            <button onClick={() => setSearchTerm('')} className="absolute right-2 top-2 p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer" title="Clear search">
+              <X className="h-4 w-4" />
             </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <select value={selectedUser} onChange={(e) => setSelectedUser(e.target.value)} className={selectCls(selectedUser !== 'ALL')} title="User">
+            <option value="ALL">All users</option>
+            {usersList.map(u => <option key={u} value={u}>{u}</option>)}
+          </select>
+          <select value={selectedDept} onChange={(e) => { setSelectedDept(e.target.value); setSelectedAction('ALL'); }} className={selectCls(selectedDept !== 'ALL')} title="Department">
+            <option value="ALL">All departments</option>
+            {departmentsList.map(dept => <option key={dept} value={dept}>{dept}</option>)}
+          </select>
+          <select value={selectedAction} onChange={(e) => setSelectedAction(e.target.value)} className={selectCls(selectedAction !== 'ALL')} title="Action">
+            <option value="ALL">All actions</option>
+            {actionsList.map(act => <option key={act} value={act}>{act}</option>)}
+          </select>
+          <select value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)} className={selectCls(selectedRole !== 'ALL')} title="Role clearance">
+            <option value="ALL">All roles</option>
+            {rolesList.map(uRole => <option key={uRole} value={uRole}>{uRole}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center justify-between text-xs text-slate-500">
+          <span>Showing <strong className="text-slate-800">{filteredAudits.length}</strong> of {audits.length} audit events</span>
+          {isFiltering && (
+            <button onClick={clearFilters} className="text-indigo-600 hover:text-indigo-800 font-semibold cursor-pointer">Clear filters</button>
           )}
         </div>
       </div>
@@ -326,7 +256,7 @@ export default function AuditLogs({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse font-sans">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-mono tracking-wider uppercase font-bold text-slate-600">
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600">
                 <th className="p-3 pl-4">ID</th>
                 <th className="p-3">Timestamp / Date</th>
                 <th className="p-3">Operator User</th>
@@ -338,17 +268,17 @@ export default function AuditLogs({
             <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
               {filteredAudits.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-[11px] font-mono text-slate-400">
+                  <td colSpan={6} className="p-8 text-center text-[11px] text-slate-400">
                     <FolderOpen className="h-6 w-6 mx-auto text-slate-300 mb-1.5" />
                     No matching audit trail logs in database index.
                   </td>
                 </tr>
               ) : (
-                filteredAudits.map(log => {
+                pg.pageItems.map(log => {
                   return (
                     <tr key={log.id} className="hover:bg-slate-55/40 hover:bg-slate-50/50 transition-colors">
-                      <td className="p-3 pl-4 font-mono text-[10px] font-bold text-teal-700">{log.id}</td>
-                      <td className="p-3 font-mono text-[10px] text-slate-500">
+                      <td className="p-3 pl-4 text-xs font-bold text-indigo-700">{log.id}</td>
+                      <td className="p-3 text-xs text-slate-500">
                         <div className="flex items-center gap-1">
                           <Clock className="h-2.5 w-2.5 text-slate-400" />
                           <span>
@@ -359,20 +289,20 @@ export default function AuditLogs({
                       <td className="p-3">
                         <div className="space-y-0.5">
                           <span className="font-semibold block text-slate-900">{log.userName}</span>
-                          <span className="text-[9px] font-mono font-medium px-1 bg-slate-100 text-slate-550 border border-slate-200/60 rounded uppercase">
+                          <span className="text-[11px] font-medium px-1 bg-slate-100 text-slate-550 border border-slate-200/60 rounded-lg">
                             {log.userRole}
                           </span>
                         </div>
                       </td>
                       <td className="p-3">
-                        <span className="font-mono text-[10px] bg-sky-50 text-sky-850 border border-sky-100 px-1.5 py-0.5 rounded">
+                        <span className=" text-xs bg-sky-50 text-sky-850 border border-sky-100 px-1.5 py-0.5 rounded-lg">
                           {log.department}
                         </span>
                       </td>
                       <td className="p-3 font-semibold text-slate-900 font-sans">
                         {log.action}
                       </td>
-                      <td className="p-3 max-w-xs text-[11px] text-slate-600 font-mono break-words leading-normal">
+                      <td className="p-3 max-w-xs text-[11px] text-slate-600 break-words leading-normal">
                         {log.details}
                       </td>
                     </tr>
@@ -382,7 +312,7 @@ export default function AuditLogs({
             </tbody>
           </table>
         </div>
-        <div className="bg-slate-50 border-t border-slate-100 p-2 px-4 flex items-center justify-between text-[10.5px] font-mono text-slate-520 text-slate-500">
+        <div className="bg-slate-50 border-t border-slate-100 p-2 px-4 flex items-center justify-between text-[13px] text-slate-520 text-slate-500">
           <span>Displaying {filteredAudits.length} of {audits.length} recorded audit events</span>
           <span className="flex items-center gap-1 text-slate-400">
             <AlertCircle className="h-3 w-3" /> System parameters are logged on an operational epoch.
@@ -390,14 +320,17 @@ export default function AuditLogs({
         </div>
       </div>
 
+      <Pagination page={pg.page} totalPages={pg.totalPages} pageSize={pg.pageSize} total={pg.total}
+        onPageChange={pg.setPage} onPageSizeChange={pg.setPageSize} label="audit events" />
+
       {/* CUSTOM INCIDENT LOG FORM MODAL */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-md rounded-lg border border-slate-200 shadow-xl overflow-hidden animate-in fade-in zoom-in duration-100">
-            <div className="bg-slate-900 p-3.5 text-white flex justify-between items-center">
+          <div className="bg-white w-full max-w-md rounded-xl border border-slate-200/70 shadow-sm shadow-xl overflow-hidden animate-in fade-in zoom-in duration-100">
+            <div className="bg-indigo-600 p-3.5 text-white flex justify-between items-center">
               <div className="flex items-center gap-1.5">
-                <Fingerprint className="h-4.5 w-4.5 text-teal-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider font-mono">Insert Custom Security Audit Note</h3>
+                <Fingerprint className="h-4.5 w-4.5 text-indigo-400" />
+                <h3 className="text-xs font-bold">Insert Custom Security Audit Note</h3>
               </div>
               <button 
                 onClick={() => setShowAddModal(false)}
@@ -409,34 +342,34 @@ export default function AuditLogs({
 
             <form onSubmit={handleCreateAudit} className="p-4 space-y-3.5">
               <div className="space-y-1">
-                <label className="text-[10px] uppercase font-bold text-slate-500 font-mono block">Action Committed *</label>
+                <label className="text-xs font-bold text-slate-500 block">Action Committed *</label>
                 <input
                   type="text"
                   placeholder="e.g. Manual Tax Audit Check"
                   required
                   value={customAction}
                   onChange={(e) => setCustomAction(e.target.value)}
-                  className="w-full text-xs p-1.5 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-teal-500 font-sans"
+                  className="w-full text-xs p-1.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 font-sans"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-[10px] uppercase font-bold text-slate-500 font-mono block">Operator User</label>
+                  <label className="text-xs font-bold text-slate-500 block">Operator User</label>
                   <input
                     type="text"
                     disabled
                     value={`${role} Clearance`}
-                    className="w-full text-xs p-1.5 border border-slate-100 bg-slate-50 text-slate-400 rounded font-mono"
+                    className="w-full text-xs p-1.5 border border-slate-100 bg-slate-50 text-slate-400 rounded-lg"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] uppercase font-bold text-slate-500 font-mono block">Department *</label>
+                  <label className="text-xs font-bold text-slate-500 block">Department *</label>
                   <select
                     value={customDept}
                     onChange={(e) => setCustomDept(e.target.value)}
-                    className="w-full text-xs p-1.5 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-teal-500 font-mono bg-white cursor-pointer"
+                    className="w-full text-xs p-1.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 bg-white cursor-pointer"
                   >
                     <option value="Reception">Reception</option>
                     <option value="Finance">Finance</option>
@@ -450,28 +383,28 @@ export default function AuditLogs({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] uppercase font-bold text-slate-500 font-mono block">Audit Details / Verification Notes *</label>
+                <label className="text-xs font-bold text-slate-500 block">Audit Details / Verification Notes *</label>
                 <textarea
                   placeholder="Insert exact security event description including SKU or Booking codes..."
                   required
                   rows={3}
                   value={customDetails}
                   onChange={(e) => setCustomDetails(e.target.value)}
-                  className="w-full text-xs p-1.5 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-teal-500 font-mono"
+                  className="w-full text-xs p-1.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
               </div>
 
-              <div className="pt-2 border-t border-slate-100 flex justify-end gap-2 text-xs font-mono font-medium">
+              <div className="pt-2 border-t border-slate-100 flex justify-end gap-2 text-xs font-medium">
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-3 py-1.5 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded cursor-pointer"
+                  className="px-3 py-1.5 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg flex items-center gap-1 cursor-pointer"
                 >
                   <FileText className="h-3 w-3" /> Commit Record
                 </button>

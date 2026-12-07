@@ -1,0 +1,351 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import express, { NextFunction, Request, Response } from 'express';
+import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordColumns, write } from './db';
+import { ALL_ROLES, canAccess } from '../src/permissions';
+import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
+import { OperationalRole } from '../src/types';
+
+interface SessionUser { id: string; name: string; email: string; role: OperationalRole; tokenHash: string }
+type Req = Request & { user: SessionUser };
+
+class HttpError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+const MAX_ATTEMPTS = 5;
+const LOCK_MS = 30_000;
+const AUDIT_LIMIT = 5000; // newest audit rows sent to the browser; older ones stay in the database
+
+const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
+
+const KITCHEN_FLOW: Record<string, string[]> = {
+  Pending: ['Processing', 'Paused'],
+  Processing: ['Ready for Collection', 'Paused'],
+  'Ready for Collection': ['Completed', 'Processing'],
+  Paused: ['Processing'],
+};
+
+const publicUser = (r: RowDataPacket) => ({
+  id: r.id, name: r.name, email: r.email, role: r.role, status: r.status, lastLogin: r.last_login, passwordUpdated: r.password_updated,
+});
+
+async function audit(c: PoolConnection, actor: { id: string; name: string; role: string } | null, action: string, details: string, department = 'Security Admin') {
+  await insertRecord(c, 'audits', {
+    id: newId('AD'), timestamp: new Date().toISOString(), userId: actor?.id || 'system', userName: actor?.name || 'System',
+    userRole: actor?.role || 'Receptionist', action, department, details,
+  } as { id: string });
+}
+
+interface Op { type: 'insert' | 'update' | 'delete'; collection: Collection; id: string; data?: any; before?: any; version?: number }
+
+// Applies one browser change inside the batch transaction, enforcing the rules the UI also follows
+async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<void> {
+  const { type, collection, id } = op;
+  if (!Object.prototype.hasOwnProperty.call(COLLECTIONS, collection) || typeof id !== 'string' || !id || id.length > 64) {
+    throw new HttpError(400, 'Invalid change');
+  }
+  if (type !== 'delete' && (!op.data || typeof op.data !== 'object' || op.data.id !== id)) throw new HttpError(400, 'Invalid record');
+  if (collection === 'staff' && !canAccess(user.role, 'scheduling')) throw new HttpError(403, 'Your role cannot change the staff roster.');
+  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted') throw new HttpError(403, 'These records cannot be deleted.');
+  if (type === 'update' && (collection === 'audits' || collection === 'notifications')) throw new HttpError(403, 'History records cannot be edited.');
+
+  if (type === 'insert') {
+    let doc = op.data;
+    // The server decides who did what and when, so audit entries cannot be forged
+    if (collection === 'audits') {
+      doc = { ...doc, timestamp: new Date().toISOString(), userId: user.id, userName: user.name, userRole: user.role };
+    }
+    if (collection === 'inventory' && !(Number(doc.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
+    try {
+      await insertRecord(c, collection, doc);
+    } catch (e: any) {
+      if (e.code !== 'ER_DUP_ENTRY') throw e;
+      if (collection === 'posDeleted') return;
+      throw new HttpError(409, 'A record with the same reference was just created on another computer.');
+    }
+    return;
+  }
+
+  const [rows] = await c.query<RowDataPacket[]>('SELECT data, version FROM records WHERE collection = ? AND id = ?', [collection, id]);
+  const row = rows[0];
+  if (type === 'delete') {
+    await c.query('DELETE FROM records WHERE collection = ? AND id = ?', [collection, id]);
+    return;
+  }
+  if (!row) throw new HttpError(409, 'This record was removed on another computer.');
+  const current = JSON.parse(row.data);
+  let next = op.data;
+
+  // Stock movements are applied as differences, so two tills selling the same item both count
+  const stockOnly = collection === 'inventory' && op.before &&
+    Object.keys({ ...op.before, ...next }).every(k => k === 'stock' || k === 'lastUpdated' || JSON.stringify(op.before[k]) === JSON.stringify(next[k]));
+  if (stockOnly) {
+    const stock = Math.round((current.stock + (next.stock - op.before.stock)) * 10) / 10;
+    if (!(stock >= 0)) throw new HttpError(409, `Not enough stock left for "${current.name}". Another sale used it first.`);
+    next = { ...current, stock, lastUpdated: new Date().toISOString() };
+  } else if (row.version !== op.version) {
+    throw new HttpError(409, 'Someone else changed this record first.');
+  }
+
+  if (collection === 'orders') {
+    const changed = Object.keys({ ...current, ...next }).filter(k => JSON.stringify(current[k]) !== JSON.stringify(next[k]));
+    const onlyStatus = changed.every(k => ['status', 'statusUpdatedAt', 'statusUpdatedBy'].includes(k));
+    if (user.role !== 'Chef/Kitchen' || current.department !== 'Restaurant' || !onlyStatus || !KITCHEN_FLOW[current.status]?.includes(next.status)) {
+      throw new HttpError(403, 'Only kitchen staff can move a dining-room order to that status.');
+    }
+    next = { ...next, statusUpdatedAt: new Date().toISOString(), statusUpdatedBy: user.name };
+  }
+  if (collection === 'inventory' && !(Number(next.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
+
+  await c.query('UPDATE records SET data = ?, version = version + 1 WHERE collection = ? AND id = ?', [JSON.stringify(next), collection, id]);
+}
+
+export function createApp(pool: Pool, staticDir: string) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
+    next();
+  });
+  app.use('/api', express.json({ limit: '2mb' }), (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
+  const route = (fn: (req: Req, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => {
+    fn(req as Req, res).then(body => { if (!res.headersSent) res.json(body ?? { ok: true }); }).catch(next);
+  };
+
+  // Sessions expire after the same idle period the browser warns about. Background polling does not count as
+  // activity: the browser reports how long the person has been idle.
+  const auth = (req: Request, res: Response, next: NextFunction) => {
+    (async () => {
+      const token = (req.get('authorization') || '').replace(/^Bearer /, '');
+      if (!token) throw new HttpError(401, 'Please sign in.');
+      const tokenHash = sha256(token);
+      const [rows] = await pool.query<RowDataPacket[]>(
+        `SELECT u.id, u.name, u.email, u.role, u.status, s.last_active FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
+        [tokenHash],
+      );
+      const s = rows[0];
+      const now = Date.now();
+      // A little grace beyond the browser's own timer so the browser signs out first and shows why
+      if (!s || s.status !== 'Active' || now - Number(s.last_active) > IDLE_TIMEOUT_MS + 60_000) {
+        if (s) await pool.query('DELETE FROM sessions WHERE token_hash = ?', [tokenHash]);
+        throw new HttpError(401, 'Your session has ended. Please sign in again.');
+      }
+      const idle = Math.max(0, Number(req.get('x-idle-ms')) || 0);
+      const lastActive = Math.max(Number(s.last_active), now - idle);
+      if (lastActive - Number(s.last_active) > 5000) {
+        await pool.query('UPDATE sessions SET last_active = ? WHERE token_hash = ?', [lastActive, tokenHash]);
+      }
+      (req as Req).user = { id: s.id, name: s.name, email: s.email, role: s.role, tokenHash };
+    })().then(() => next(), next);
+  };
+  const adminOnly = (req: Request, _res: Response, next: NextFunction) =>
+    next((req as Req).user.role === 'Admin' ? undefined : new HttpError(403, 'Only an administrator can do that.'));
+
+  const failures = new Map<string, { count: number; until: number }>();
+
+  app.get('/api/health', route(async () => { await pool.query('SELECT 1'); return { ok: true }; }));
+
+  app.post('/api/login', route(async req => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const key = `${req.ip}|${email}`;
+    const f = failures.get(key) || { count: 0, until: 0 };
+    if (f.until > Date.now()) throw new HttpError(429, `Too many failed attempts. Try again in ${Math.ceil((f.until - Date.now()) / 1000)}s.`);
+
+    const [rows] = await pool.query<RowDataPacket[]>('SELECT * FROM users WHERE email = ?', [email]);
+    const u = rows[0];
+    // Hash even for unknown emails so response time does not reveal which accounts exist
+    const hash = hashPassword(password, u?.password_salt || 'x');
+    if (!u || !crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(u.password_hash))) {
+      f.count += 1;
+      if (f.count >= MAX_ATTEMPTS) { f.count = 0; f.until = Date.now() + LOCK_MS; }
+      if (failures.size > 10_000) failures.clear();
+      failures.set(key, f);
+      throw new HttpError(400, f.until > Date.now() ? `Too many failed attempts. Try again in ${LOCK_MS / 1000}s.` : 'Invalid email or password.');
+    }
+    if (u.status !== 'Active') throw new HttpError(400, 'This account is suspended. Contact an administrator.');
+    failures.delete(key);
+
+    const token = crypto.randomBytes(32).toString('hex');
+    await write(pool, async c => {
+      await c.query('DELETE FROM sessions WHERE last_active < ?', [Date.now() - 2 * IDLE_TIMEOUT_MS]);
+      await c.query('INSERT INTO sessions (token_hash, user_id, last_active) VALUES (?, ?, ?)', [sha256(token), u.id, Date.now()]);
+      await c.query('UPDATE users SET last_login = ? WHERE id = ?', [new Date().toLocaleString(), u.id]);
+      await audit(c, u as any, 'User Login', `${u.name} signed in`);
+    });
+    return { token };
+  }));
+
+  app.post('/api/forgot', route(async req => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const [rows] = await pool.query<RowDataPacket[]>('SELECT id, name, email FROM users WHERE email = ?', [email]);
+    const u = rows[0];
+    if (u) {
+      await write(pool, async c => {
+        const [r] = await c.query<ResultSetHeader>('INSERT IGNORE INTO reset_requests (user_id, email, requested_at) VALUES (?, ?, ?)', [u.id, u.email, new Date().toISOString()]);
+        if (r.affectedRows) await audit(c, null, 'Password Reset Requested', `Password reset requested for ${u.name} from the login page`);
+      });
+    }
+    return { ok: true }; // same answer whether or not the account exists
+  }));
+
+  app.post('/api/logout', auth, route(async req => {
+    await write(pool, async c => {
+      await c.query('DELETE FROM sessions WHERE token_hash = ?', [req.user.tokenHash]);
+      if (req.body?.reason === 'timeout') await audit(c, req.user, 'Session Timeout', `${req.user.name} was signed out after inactivity`);
+      else await audit(c, req.user, 'User Logout', `${req.user.name} signed out`);
+    });
+  }));
+
+  app.post('/api/password', auth, route(async req => {
+    const current = String(req.body?.current || '');
+    const next = String(req.body?.next || '');
+    const problem = passwordProblem(next);
+    if (problem) throw new HttpError(400, problem);
+    const [rows] = await pool.query<RowDataPacket[]>('SELECT password_salt, password_hash FROM users WHERE id = ?', [req.user.id]);
+    if (hashPassword(current, rows[0].password_salt) !== rows[0].password_hash) throw new HttpError(400, 'Your current password is incorrect.');
+    const p = passwordColumns(next);
+    await write(pool, async c => {
+      await c.query('UPDATE users SET password_salt = ?, password_hash = ?, password_updated = ? WHERE id = ?', [p.password_salt, p.password_hash, p.password_updated, req.user.id]);
+      await c.query('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [req.user.id, req.user.tokenHash]);
+      await audit(c, req.user, 'Change Password', `${req.user.name} changed their own password`);
+    });
+  }));
+
+  // ---- User management (administrators) ----
+  app.post('/api/users', auth, adminOnly, route(async req => {
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const role = req.body?.role as OperationalRole;
+    const password = String(req.body?.password || '');
+    if (!name || name.length > 120 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 190 || !ALL_ROLES.includes(role)) throw new HttpError(400, 'Check the name, email and role.');
+    const problem = passwordProblem(password);
+    if (problem) throw new HttpError(400, problem);
+    const p = passwordColumns(password);
+    try {
+      await write(pool, async c => {
+        await c.query(
+          `INSERT INTO users (id, name, email, role, status, password_salt, password_hash, password_updated) VALUES (?, ?, ?, ?, 'Active', ?, ?, ?)`,
+          [newId('USR'), name, email, role, p.password_salt, p.password_hash, p.password_updated],
+        );
+        await audit(c, req.user, 'Create User', `Created account for ${name} with role ${role}`);
+      });
+    } catch (e: any) {
+      if (e.code === 'ER_DUP_ENTRY') throw new HttpError(400, 'A user with this email already exists.');
+      throw e;
+    }
+  }));
+
+  app.patch('/api/users/:id', auth, adminOnly, route(async req => {
+    const id = req.params.id;
+    const { role, status, password } = req.body || {};
+    if (role !== undefined && !ALL_ROLES.includes(role)) throw new HttpError(400, 'Unknown role.');
+    if (status !== undefined && status !== 'Active' && status !== 'Suspended') throw new HttpError(400, 'Unknown status.');
+    if (id === req.user.id && (status === 'Suspended' || (role && role !== 'Admin'))) throw new HttpError(400, 'You cannot lock yourself out.');
+    if (password !== undefined && passwordProblem(String(password))) throw new HttpError(400, passwordProblem(String(password)));
+    await write(pool, async c => {
+      const [rows] = await c.query<RowDataPacket[]>('SELECT name FROM users WHERE id = ?', [id]);
+      if (!rows[0]) throw new HttpError(404, 'That account no longer exists.');
+      const changes: string[] = [];
+      if (role !== undefined) { await c.query('UPDATE users SET role = ? WHERE id = ?', [role, id]); changes.push(`role=${role}`); }
+      if (status !== undefined) { await c.query('UPDATE users SET status = ? WHERE id = ?', [status, id]); changes.push(`status=${status}`); }
+      if (password !== undefined) {
+        const p = passwordColumns(String(password));
+        await c.query('UPDATE users SET password_salt = ?, password_hash = ?, password_updated = ? WHERE id = ?', [p.password_salt, p.password_hash, p.password_updated, id]);
+        await c.query('DELETE FROM reset_requests WHERE user_id = ?', [id]);
+        if (id !== req.user.id) await c.query('DELETE FROM sessions WHERE user_id = ?', [id]);
+        changes.push('password reset');
+      }
+      await audit(c, req.user, 'Modify User', `Updated ${rows[0].name}: ${changes.join(', ')}`);
+    });
+  }));
+
+  app.delete('/api/users/:id', auth, adminOnly, route(async req => {
+    const id = req.params.id;
+    if (id === req.user.id) throw new HttpError(400, 'You cannot delete the account you are signed in with.');
+    await write(pool, async c => {
+      const [rows] = await c.query<RowDataPacket[]>('SELECT name FROM users WHERE id = ?', [id]);
+      if (!rows[0]) return;
+      await c.query('DELETE FROM users WHERE id = ?', [id]);
+      await c.query('DELETE FROM sessions WHERE user_id = ?', [id]);
+      await c.query('DELETE FROM reset_requests WHERE user_id = ?', [id]);
+      await audit(c, req.user, 'Delete User', `Removed account for ${rows[0].name}`);
+    });
+  }));
+
+  app.delete('/api/reset-requests/:userId', auth, adminOnly, route(async req => {
+    await write(pool, async c => { await c.query('DELETE FROM reset_requests WHERE user_id = ?', [req.params.userId]); });
+  }));
+
+  // ---- Shared data ----
+  app.get('/api/state', auth, route(async req => {
+    const c = await pool.getConnection();
+    try {
+      await c.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+      const [[meta]] = await c.query<RowDataPacket[]>("SELECT v FROM meta WHERE k = 'rev'");
+      // The role is part of the tag, so a role change also refreshes what the browser can see
+      const rev = `${meta.v}:${req.user.role}`;
+      if (req.query.since === rev) return { rev };
+
+      const isAdmin = req.user.role === 'Admin';
+      const [userRows] = await c.query<RowDataPacket[]>(isAdmin ? 'SELECT * FROM users ORDER BY name' : 'SELECT * FROM users WHERE id = ?', isAdmin ? [] : [req.user.id]);
+      const [rows] = await c.query<RowDataPacket[]>("SELECT collection, id, data, version FROM records WHERE collection <> 'audits' ORDER BY seq");
+      const [auditRows] = await c.query<RowDataPacket[]>("SELECT collection, id, data, version FROM records WHERE collection = 'audits' ORDER BY seq DESC LIMIT ?", [AUDIT_LIMIT]);
+
+      const collections: Record<string, any[]> = {};
+      const versions: Record<string, number> = {};
+      for (const name of Object.keys(COLLECTIONS)) collections[name] = [];
+      for (const r of [...rows, ...auditRows.reverse()]) {
+        const doc = JSON.parse(r.data);
+        // Only managers see everyone's audit trail; others see their own activity
+        if (r.collection === 'audits' && !canAccess(req.user.role, 'auditlogs') && doc.userId !== req.user.id) continue;
+        collections[r.collection].push(doc);
+        versions[`${r.collection}/${r.id}`] = r.version;
+      }
+      for (const [name, cfg] of Object.entries(COLLECTIONS)) if (cfg.newestFirst) collections[name].reverse();
+
+      const [resets] = isAdmin
+        ? await c.query<RowDataPacket[]>('SELECT user_id AS userId, email, requested_at AS requestedAt FROM reset_requests ORDER BY requested_at DESC')
+        : [[] as RowDataPacket[]];
+      return { rev, me: req.user.id, users: userRows.map(publicUser), resetRequests: resets, collections, versions };
+    } finally {
+      await c.query('COMMIT');
+      c.release();
+    }
+  }));
+
+  app.post('/api/changes', auth, route(async req => {
+    const { batchId, ops } = req.body || {};
+    if (typeof batchId !== 'string' || batchId.length > 64 || !Array.isArray(ops) || ops.length > 500) throw new HttpError(400, 'Invalid request');
+    const versions = await write(pool, async c => {
+      const [seen] = await c.query<RowDataPacket[]>('SELECT 1 FROM applied_batches WHERE batch_id = ?', [batchId]);
+      if (!seen.length) {
+        for (const op of ops as Op[]) await applyOp(c, req.user, op);
+        await c.query('DELETE FROM applied_batches WHERE applied_at < ?', [Date.now() - 86_400_000]);
+        await c.query('INSERT INTO applied_batches (batch_id, applied_at) VALUES (?, ?)', [batchId, Date.now()]);
+      }
+      const out: Record<string, number> = {};
+      for (const op of ops as Op[]) {
+        const [r] = await c.query<RowDataPacket[]>('SELECT version FROM records WHERE collection = ? AND id = ?', [op.collection, op.id]);
+        if (r[0]) out[`${op.collection}/${op.id}`] = r[0].version;
+      }
+      return out;
+    });
+    return { versions };
+  }));
+
+  app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));
+  app.use(express.static(staticDir));
+  app.get('*', (_req, res) => res.sendFile(path.join(staticDir, 'index.html')));
+
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    const status = err instanceof HttpError ? err.status : err.status || 500;
+    if (status >= 500) console.error(new Date().toISOString(), err);
+    res.status(status).json({ error: status >= 500 ? 'The server could not complete the request.' : err.message });
+  });
+
+  return app;
+}

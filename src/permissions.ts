@@ -1,0 +1,31 @@
+import { OperationalRole } from './types';
+
+// Single source of truth for which roles may open each sidebar page.
+// The sidebar, navigation guard and page renderer in App all read from here.
+export const ALL_ROLES: OperationalRole[] = ['Admin', 'General Manager', 'Receptionist', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'Finance'];
+
+export interface PageAccess {
+  id: string;
+  label: string;
+  group: string | null;
+  roles: OperationalRole[];
+}
+
+export const PAGES: PageAccess[] = [
+  { id: 'dashboard', label: 'Dashboard', group: null, roles: ALL_ROLES },
+  { id: 'bookings', label: 'Bookings', group: 'Front Office', roles: ['Admin', 'General Manager', 'Receptionist', 'Butler/Events'] },
+  { id: 'guestledger', label: 'Guest Ledger', group: 'Front Office', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
+  { id: 'pos', label: 'Point of Sale', group: 'Operations', roles: ['Admin', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'General Manager', 'Receptionist', 'Finance'] },
+  { id: 'kitchen', label: 'Kitchen', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen'] },
+  { id: 'inventory', label: 'Inventory', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
+  { id: 'scheduling', label: 'Staff Roster', group: 'Operations', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
+  { id: 'billing', label: 'Billing', group: 'Finance', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
+  { id: 'analytics', label: 'Analytics', group: 'Finance', roles: ['Admin', 'General Manager', 'Finance'] },
+  { id: 'auditlogs', label: 'Audit Logs', group: 'Admin', roles: ['Admin', 'General Manager'] },
+  { id: 'users', label: 'User Management', group: 'Admin', roles: ['Admin'] },
+];
+
+export const canAccess = (role: OperationalRole, tab: string): boolean =>
+  PAGES.some(p => p.id === tab && p.roles.includes(role));
+
+export const pageLabel = (tab: string): string => PAGES.find(p => p.id === tab)?.label || tab;

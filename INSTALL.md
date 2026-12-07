@@ -1,0 +1,43 @@
+# Installing The Crescent Lifestyle on a LAN
+
+## What you need
+- **Server:** 64-bit Windows 10/11 or Windows Server 2016 or newer, about 1 GB of free disk, switched on whenever staff work.
+- **Clients:** any computer or tablet on the same network with a current web browser.
+
+## Server
+1. Run `CrescentServerSetup-1.0.0.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
+   may warn: choose **More info > Run anyway**.
+2. Enter the first administrator's name, email and password, and the web port (default 8080).
+3. When it finishes, open **Client addresses** to see what the other computers should type.
+4. Give the server a fixed IP address (DHCP reservation), stop it from sleeping, and make sure Windows treats the
+   network as **Private** (the firewall rule does not open public networks).
+
+A new install has the menu and stock list with **all quantities at zero**, and no bookings, guests, orders or staff.
+Enter stock counts under Inventory, add staff to the roster and create accounts under User Management.
+
+## Clients
+Open `http://SERVER-NAME:8080` in a browser, or run `CrescentClientSetup-1.0.0.exe` to put a shortcut on the desktop.
+
+## Data, backups and upgrades
+- Everything is under `C:\ProgramData\CrescentLifestyle` (database, settings, logs, backups).
+- A backup is made daily at 02:00 and the newest 30 are kept. **Back up database** on the Start menu makes one now.
+  Copy backups to another machine or drive: they are on the same disk as the database.
+- Restore (administrator command prompt; the password is in `db-root.txt`):
+  `"C:\Program Files\Crescent Lifestyle\mysql\bin\mysql.exe" --port=3307 --protocol=tcp -u root -p -e "source C:/ProgramData/CrescentLifestyle/backups/FILE.sql"`
+- To upgrade, run a newer server installer. Data is kept. It can also reset an administrator's password.
+- Uninstalling keeps the data folder.
+
+## Good to know
+- Traffic on the network is plain HTTP. Use a trusted, password-protected network (not guest Wi-Fi), and do not
+  expose the port to the internet.
+- MySQL listens only on the server itself (port 3307).
+- MySQL Community Server is GPL-licensed. Check its terms before selling or redistributing the installer.
+
+## Troubleshooting
+Logs are in `C:\ProgramData\CrescentLifestyle\logs`: `setup.log`, `server.log`, `mysql.log`.
+
+## For developers
+- Build the installers (on Linux): `npm run build:installer`; output goes to `release/`.
+- Develop locally against a MySQL or MariaDB database: set `DB_PASSWORD` (and `DB_HOST`, `DB_PORT`, `DB_USER`,
+  `DB_NAME` if different), run `npm run server`, then `npm run dev` in a second terminal.
+- Create the first account: set `CRESCENT_ADMIN_EMAIL` and `CRESCENT_ADMIN_PASSWORD`, then `npm run server -- admin`.

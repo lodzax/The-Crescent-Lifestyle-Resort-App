@@ -1,4 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { computeRevenueTrend, uid } from './utils';
+import { api, attempt } from './api';
+import { createSync, Collection, Snapshot, Sync } from './sync';
+import { loadSessionToken, saveSessionToken, consumeExpiredNotice, touchActivity, clearActivity } from './auth';
+import { useIdleTimeout } from './useIdleTimeout';
+import { canAccess, pageLabel } from './permissions';
+import SessionWarning from './components/SessionWarning';
 import { 
   Bell, 
   Smartphone, 
@@ -31,22 +38,15 @@ import {
   POSOrder, 
   StaffSchedule, 
   BillingInvoice, 
-  RevenueTrendPoint, 
   OperationalRole,
-  AuditLog
+  AuditLog,
+  AppUser,
+  PasswordResetRequest,
+  OrderStatus
 } from './types';
 
-// Import Mock Data
-import { 
-  INITIAL_BOOKINGS, 
-  INITIAL_INVENTORY, 
-  INITIAL_POS_ITEMS, 
-  INITIAL_ORDERS, 
-  INITIAL_STAFF, 
-  INITIAL_INVOICES, 
-  INITIAL_REVENUE_TREND, 
-  INITIAL_AUDITS 
-} from './data';
+// Built-in menu items, used to restore deleted ones
+import { INITIAL_POS_ITEMS } from './data';
 
 // Import Modular Components
 import Sidebar from './components/Sidebar';
@@ -59,81 +59,124 @@ import Billing from './components/Billing';
 import Analytics from './components/Analytics';
 import GuestLedger from './components/GuestLedger';
 import AuditLogs from './components/AuditLogs';
+import UserManagement from './components/UserManagement';
+import Login from './components/Login';
+import ChangePasswordModal from './components/ChangePasswordModal';
+import UserActivityModal from './components/UserActivityModal';
+import Kitchen from './components/Kitchen';
 
 // Helper to convert rate
-import { CURRIC_RATES, convertCurrency } from './data';
+import { CURRIC_RATES, convertCurrency, isStockTracked, buildInventoryForPosItem } from './data';
+
+const TAB_TITLES: Record<string, string> = {
+  dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
+  inventory: 'Inventory', scheduling: 'Staff Roster', billing: 'Billing', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management'
+};
+
+// App state keys and the server collection each one is stored in
+const COLLECTION_FOR: Record<string, Collection> = {
+  crescent_bookings: 'bookings', crescent_inventory: 'inventory', crescent_pos_items: 'posItems', crescent_orders: 'orders',
+  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications',
+};
+const POLL_MS = 3000;
+const TIMEOUT_NOTICE = 'You were signed out because of inactivity. Please sign in again.';
 
 export default function App() {
   // Navigation & Role states
   const [currentTab, setCurrentTab] = useState<string>('dashboard');
-  const [currentRole, setCurrentRole] = useState<OperationalRole>('Admin');
-  const [isOffline, setIsOffline] = useState<boolean>(false);
+  const [accessNotice, setAccessNotice] = useState('');
+  const [activityUserId, setActivityUserId] = useState<string | null>(null);
+  const [showChangePw, setShowChangePw] = useState(false);
+  const [resetRequests, setResetRequests] = useState<PasswordResetRequest[]>([]);
+  const [token, setToken] = useState<string | null>(() => loadSessionToken());
+  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
+  const [connected, setConnected] = useState(true);
+  const [saveError, setSaveError] = useState('');
+  const syncRef = useRef<Sync | null>(null);
+  const [logoutNotice, setLogoutNotice] = useState<string>(() => (consumeExpiredNotice() ? TIMEOUT_NOTICE : ''));
+  const isOffline = !connected;
   const [syncedOverlay, setSyncedOverlay] = useState<boolean>(false);
 
-  const [activeTheme, setActiveTheme] = useState<'Midnight' | 'Slate' | 'Clean White'>(() => {
-    try {
-      return (localStorage.getItem('crescent_theme') as any) || 'Clean White';
-    } catch {
-      return 'Clean White';
-    }
-  });
-
-  const [activeDensity, setActiveDensity] = useState<'Standard' | 'Compact'>(() => {
-    try {
-      return (localStorage.getItem('crescent_density') as any) || 'Compact';
-    } catch {
-      return 'Compact';
-    }
-  });
-
-  const [showSettings, setShowSettings] = useState<boolean>(false);
-
   // Core database state variables
-  const [bookings, setBookings] = useState<GuestBooking[]>(INITIAL_BOOKINGS);
-  const [inventory, setInventory] = useState<InventoryItem[]>(INITIAL_INVENTORY);
-  const [posItems, setPosItems] = useState<POSItem[]>(INITIAL_POS_ITEMS);
-  const [orders, setOrders] = useState<POSOrder[]>(INITIAL_ORDERS);
-  const [staff, setStaff] = useState<StaffSchedule[]>(INITIAL_STAFF);
-  const [invoices, setInvoices] = useState<BillingInvoice[]>(INITIAL_INVOICES);
-  const [revenueTrend, setRevenueTrend] = useState<RevenueTrendPoint[]>(INITIAL_REVENUE_TREND);
-  const [audits, setAudits] = useState<AuditLog[]>(INITIAL_AUDITS);
+  const [bookings, setBookings] = useState<GuestBooking[]>([]);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [posItems, setPosItems] = useState<POSItem[]>([]);
+  const [orders, setOrders] = useState<POSOrder[]>([]);
+  const [deletedDefaultIds, setDeletedDefaultIds] = useState<string[]>([]);
+  const [staff, setStaff] = useState<StaffSchedule[]>([]);
+  const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
+  const [audits, setAudits] = useState<AuditLog[]>([]);
+  // Daily revenue trend derived from real orders, bookings and paid invoices
+  const revenueTrend = useMemo(() => computeRevenueTrend(orders, bookings, invoices), [orders, bookings, invoices]);
+  const [users, setUsers] = useState<AppUser[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
+
+  // Signed-in user (a suspended or deleted account is signed out automatically)
+  const currentUser = users.find(u => u.id === sessionUserId && u.status === 'Active') || null;
+  const currentRole: OperationalRole = currentUser?.role || 'Receptionist';
 
   // Messages log feed
   const [systemLogs, setSystemLogs] = useState<string[]>([]);
   const [showInboxes, setShowInboxes] = useState<boolean>(false);
   const [showLowStockBox, setShowLowStockBox] = useState<boolean>(false);
 
-  // Load from local storage if available for persistence
+  const applySnapshot = (s: Snapshot) => {
+    const c = s.collections;
+    setBookings(c.bookings);
+    setInventory(c.inventory);
+    setPosItems(c.posItems);
+    setDeletedDefaultIds(c.posDeleted.map(d => d.id));
+    setOrders(c.orders);
+    setStaff(c.staff);
+    setInvoices(c.invoices);
+    setNotifications(c.notifications);
+    setAudits(c.audits);
+    setUsers(s.users);
+    setResetRequests(s.resetRequests);
+    setSessionUserId(s.me);
+  };
+
+  const endSession = (notice: string) => {
+    syncRef.current?.stop();
+    syncRef.current = null;
+    clearActivity();
+    saveSessionToken(null);
+    setToken(null);
+    setSessionUserId(null);
+    setUsers([]);
+    setShowChangePw(false);
+    setActivityUserId(null);
+    setSaveError('');
+    setConnected(true);
+    setLogoutNotice(notice);
+  };
+
+  // While signed in, keep this screen in step with the server database
   useEffect(() => {
-    try {
-      const storedBookings = localStorage.getItem('crescent_bookings');
-      const storedInventory = localStorage.getItem('crescent_inventory');
-      const storedOrders = localStorage.getItem('crescent_orders');
-      const storedStaff = localStorage.getItem('crescent_staff');
-      const storedInvoices = localStorage.getItem('crescent_invoices');
-      const storedAudits = localStorage.getItem('crescent_audits');
-      const storedNotis = localStorage.getItem('crescent_notifications');
+    if (!token) return;
+    const sync = createSync({
+      onSnapshot: applySnapshot,
+      onConnection: setConnected,
+      onRejected: message => setSaveError(message),
+      onSignedOut: () => endSession('Your session has ended. Please sign in again.'),
+    });
+    syncRef.current = sync;
+    void sync.refresh(true);
+    const timer = window.setInterval(() => void sync.refresh(), POLL_MS);
+    const warnUnsaved = (e: BeforeUnloadEvent) => { if (sync.hasUnsaved()) e.preventDefault(); };
+    window.addEventListener('beforeunload', warnUnsaved);
+    return () => {
+      sync.stop();
+      window.clearInterval(timer);
+      window.removeEventListener('beforeunload', warnUnsaved);
+    };
+  }, [token]);
 
-      if (storedBookings) setBookings(JSON.parse(storedBookings));
-      if (storedInventory) setInventory(JSON.parse(storedInventory));
-      if (storedOrders) setOrders(JSON.parse(storedOrders));
-      if (storedStaff) setStaff(JSON.parse(storedStaff));
-      if (storedInvoices) setInvoices(JSON.parse(storedInvoices));
-      if (storedAudits) setAudits(JSON.parse(storedAudits));
-      if (storedNotis) setNotifications(JSON.parse(storedNotis));
-      
-      appendLog("System booted securely. Operational databases compiled cleanly from local memory.");
-    } catch (e) {
-      appendLog("Local Storage access restricted. Fallback mock state engaged successfully.");
-    }
-  }, []);
-
-  // Update localStorage helper
-  const persistState = (key: string, data: any) => {
-    try {
-      localStorage.setItem(key, JSON.stringify(data));
-    } catch(e) {}
+  // Sends changed records to the server
+  const persistState = (key: string, data: any[]) => {
+    const collection = COLLECTION_FOR[key];
+    if (collection) syncRef.current?.save(collection, data);
+    else if (key === 'crescent_pos_deleted') syncRef.current?.save('posDeleted', data.map(id => ({ id })));
   };
 
   // Add system console log
@@ -145,36 +188,17 @@ export default function App() {
   // Actions
   const appendAuditRecord = (action: string, dept: string, details: string) => {
     const newLog: AuditLog = {
-      id: `AD-${Math.floor(100 + Math.random() * 900)}`,
+      id: uid('AD'),
       timestamp: new Date().toISOString(),
-      userId: `usr-${currentRole.toLowerCase().slice(0, 4)}`,
-      userName: `${currentRole} Clearance`,
+      userId: currentUser?.id || 'system',
+      userName: currentUser?.name || 'System',
       userRole: currentRole,
       action,
       department: dept,
       details
     };
-    const updated = [newLog, ...audits];
-    setAudits(updated);
-    persistState('crescent_audits', updated);
-  };
-
-  const handleThemeChange = (theme: 'Midnight' | 'Slate' | 'Clean White') => {
-    setActiveTheme(theme);
-    try {
-      localStorage.setItem('crescent_theme', theme);
-    } catch {}
-    appendLog(`System UI theme shifted to ${theme.toUpperCase()} for improved visibility.`);
-    appendAuditRecord('Change Settings', 'System', `Switched screen theme to ${theme}`);
-  };
-
-  const handleDensityChange = (density: 'Standard' | 'Compact') => {
-    setActiveDensity(density);
-    try {
-      localStorage.setItem('crescent_density', density);
-    } catch {}
-    appendLog(`Density preference altered to ${density.toUpperCase()} list layout scaling.`);
-    appendAuditRecord('Change Settings', 'System', `Altered layout density scale to ${density}`);
+    setAudits(prev => [newLog, ...prev]);
+    syncRef.current?.add('audits', newLog);
   };
 
   // Bookings modification helpers
@@ -229,18 +253,126 @@ export default function App() {
     appendLog(`Supply asset SKU ${item.sku} commissioned into inventory.`);
   };
 
+  // Custom POS menu items
+  // A custom item is registered in inventory in the same step, so the menu and stock never drift apart
+  const handleAddPosItem = (item: POSItem, openingStock = 0) => {
+    let menuItem = item;
+    if (isStockTracked(item)) {
+      const invItem = buildInventoryForPosItem(item, openingStock);
+      menuItem = { ...item, stockId: invItem.id };
+      const updatedInv = [invItem, ...inventory];
+      setInventory(updatedInv);
+      persistState('crescent_inventory', updatedInv);
+      appendAuditRecord('Register SKU', invItem.department, `Auto-registered ${invItem.name} (SKU ${invItem.sku}) in inventory from POS custom item, opening stock ${openingStock}`);
+    }
+    const updated = [...posItems, menuItem];
+    setPosItems(updated);
+    persistState('crescent_pos_items', updated);
+    appendAuditRecord('Add Menu Item', item.department, `Added custom menu item "${item.name}" at USD ${item.priceUSD.toFixed(2)}`);
+    appendLog(`Custom menu item "${item.name}" added to ${item.department} terminal and to inventory.`);
+  };
+
+  const handleUpdatePosItem = (item: POSItem) => {
+    const before = posItems.find(i => i.id === item.id);
+    if (!before) return;
+    const updated = posItems.map(i => (i.id === item.id ? item : i));
+    setPosItems(updated);
+    persistState('crescent_pos_items', updated);
+    if (item.stockId && before.name !== item.name) {
+      const updatedInv = inventory.map(i => (i.id === item.stockId ? { ...i, name: item.name, lastUpdated: new Date().toISOString() } : i));
+      setInventory(updatedInv);
+      persistState('crescent_inventory', updatedInv);
+    }
+    appendAuditRecord('Edit Menu Item', item.department, `Edited menu item "${before.name}" (USD ${before.priceUSD.toFixed(2)}) -> "${item.name}" (USD ${item.priceUSD.toFixed(2)})`);
+    appendLog(`Menu item "${item.name}" updated on ${item.department} terminal.`);
+  };
+
+  const handleRemovePosItem = (itemId: string) => {
+    const target = posItems.find(i => i.id === itemId);
+    if (!target) return;
+    const updated = posItems.filter(i => i.id !== itemId);
+    setPosItems(updated);
+    persistState('crescent_pos_items', updated);
+    // Remember deleted built-in items so they are not re-added on the next load
+    if (INITIAL_POS_ITEMS.some(d => d.id === itemId)) {
+      setDeletedDefaultIds(prev => {
+        const next = prev.includes(itemId) ? prev : [...prev, itemId];
+        persistState('crescent_pos_deleted', next);
+        return next;
+      });
+    }
+    appendAuditRecord('Remove Menu Item', target.department, `Removed ${target.custom ? 'custom' : 'built-in'} menu item "${target.name}"`);
+    appendLog(`Menu item "${target.name}" removed from ${target.department} terminal.`);
+  };
+
+  // Bring back deleted built-in items for one terminal (original names and prices)
+  const handleRestoreDefaultItems = (department: POSItem['department']) => {
+    const toRestore = INITIAL_POS_ITEMS.filter(d => d.department === department && !posItems.some(i => i.id === d.id));
+    if (toRestore.length === 0) return;
+    const updated = [...posItems, ...toRestore];
+    setPosItems(updated);
+    persistState('crescent_pos_items', updated);
+    const restoredIds = toRestore.map(i => i.id);
+    setDeletedDefaultIds(prev => {
+      const next = prev.filter(id => !restoredIds.includes(id));
+      persistState('crescent_pos_deleted', next);
+      return next;
+    });
+    appendAuditRecord('Restore Menu Items', department, `Restored ${toRestore.length} built-in menu item(s)`);
+    appendLog(`Restored ${toRestore.length} built-in menu item(s) on ${department} terminal.`);
+  };
+
+  // Edit the rate / room of a stay from the Suite Room Rate terminal
+  const handleUpdateBookingDetails = (id: string, changes: { details: string; totalPriceUSD: number }) => {
+    const target = bookings.find(b => b.id === id);
+    if (!target) return;
+    const updated = bookings.map(b => (b.id === id ? { ...b, ...changes } : b));
+    setBookings(updated);
+    persistState('crescent_bookings', updated);
+    appendAuditRecord('Edit Stay Rate', target.bookingType, `Edited ${target.guestName}: room "${target.details}" -> "${changes.details}", rate USD ${target.totalPriceUSD.toFixed(2)} -> ${changes.totalPriceUSD.toFixed(2)}`);
+    appendLog(`Stay ${id} for ${target.guestName} updated from the Suite Room Rate terminal.`);
+  };
+
   // POS addition
-  const handleAddOrder = (order: POSOrder) => {
+  // Returns an error message when the order cannot be fulfilled from inventory (nothing is recorded then)
+  const handleAddOrder = (order: POSOrder): string | null => {
+    // Total demand per inventory record across all lines of the ticket
+    const demand: Record<string, { qty: number; name: string }> = {};
+    for (const itm of order.items) {
+      if (!isStockTracked(itm.posItem)) continue;
+      const stockId = itm.posItem.stockId;
+      if (!stockId || !inventory.some(i => i.id === stockId)) {
+        return `"${itm.posItem.name}" is not in inventory, so it cannot be sold.`;
+      }
+      demand[stockId] = { qty: (demand[stockId]?.qty || 0) + itm.quantity, name: itm.posItem.name };
+    }
+    for (const [stockId, d] of Object.entries(demand)) {
+      const inv = inventory.find(i => i.id === stockId)!;
+      if (d.qty > inv.stock) {
+        return `Insufficient stock for "${d.name}": ${inv.stock} ${inv.unit} available, ${d.qty} requested.`;
+      }
+    }
+
     const updated = [order, ...orders];
     setOrders(updated);
     persistState('crescent_orders', updated);
-    
-    // Deduct inventory items associated with this POS order
-    order.items.forEach(itm => {
-      if (itm.posItem.stockId) {
-        handleUpdateStock(itm.posItem.stockId, -(itm.quantity));
-      }
-    });
+
+    // Deduct all stock in one pass (separate updates would overwrite each other)
+    if (Object.keys(demand).length > 0) {
+      const now = new Date().toISOString();
+      const updatedInv = inventory.map(inv => {
+        const d = demand[inv.id];
+        if (!d) return inv;
+        const newStock = parseFloat((inv.stock - d.qty).toFixed(1));
+        if (newStock <= inv.minStockLevel) {
+          appendLog(`⚠ CRITICAL RESTOCK NOTICE: ${inv.name} stock level fell below trigger volume limit.`);
+        }
+        return { ...inv, stock: newStock, lastUpdated: now };
+      });
+      setInventory(updatedInv);
+      persistState('crescent_inventory', updatedInv);
+      appendAuditRecord('Deduct Stock', order.department, `Order ${order.orderNumber} deducted ${Object.values(demand).map(d => `${d.qty} x ${d.name}`).join(', ')} from inventory`);
+    }
 
     // If charged to active booking room, add this to the guest room ledger bill ledger
     if (order.guestBookingId) {
@@ -277,7 +409,7 @@ export default function App() {
            const subtotal = order.totalPriceUSD;
            const tax = parseFloat((subtotal * 0.16).toFixed(2));
            const newInv: BillingInvoice = {
-             id: `INV-${Math.floor(1000 + Math.random() * 9000)}`,
+             id: uid('INV'),
              invoiceNumber: `INV-CRES-2026-000${invoices.length + 1}`,
              guestBookingId: order.guestBookingId,
              guestName: bMatch.guestName,
@@ -307,6 +439,7 @@ export default function App() {
 
     appendAuditRecord('Place Order', order.department, `Dispatched terminal receipt ${order.orderNumber} with total billing USD ${order.totalPriceUSD}`);
     appendLog(`Dispatched order terminal receipt ${order.orderNumber} (${order.items.length} items)`);
+    return null;
   };
 
   // Staffing schedules
@@ -335,41 +468,6 @@ export default function App() {
       if (inv.id === id) {
         const cTotal = parseFloat((inv.totalUSD * targetRate).toFixed(2));
         
-        // update dynamic analytics trend data if invoice fully paid! Clear daily trend.
-        const todayDate = new Date().toISOString().split('T')[0];
-        const matchTrend = revenueTrend.find(t => t.date === todayDate);
-        
-        // find room fee vs POS fee from invoice
-        const sumB = inv.items.filter(it => it.source === 'Booking').reduce((s, it) => s + it.amountUSD, 0);
-        const sumP = inv.items.filter(it => it.source.startsWith('POS')).reduce((s, it) => s + it.amountUSD, 0);
-        const sumE = inv.items.filter(it => it.source === 'Extra Service').reduce((s, it) => s + it.amountUSD, 0);
-
-        if (matchTrend) {
-          const revisedTrend = revenueTrend.map(t => {
-            if (t.date === todayDate) {
-              return {
-                ...t,
-                accommodationRevUSD: t.accommodationRevUSD + sumB,
-                posRevUSD: t.posRevUSD + sumP,
-                eventsRevUSD: t.eventsRevUSD + sumE,
-                totalRevUSD: t.totalRevUSD + inv.totalUSD
-              };
-            }
-            return t;
-          });
-          setRevenueTrend(revisedTrend);
-        } else {
-          // add new day
-          const newPoint = {
-            date: todayDate,
-            accommodationRevUSD: sumB,
-            posRevUSD: sumP,
-            eventsRevUSD: sumE,
-            totalRevUSD: inv.totalUSD
-          };
-          setRevenueTrend([...revenueTrend, newPoint]);
-        }
-
         return {
           ...inv,
           paymentStatus: 'Fully Paid' as const,
@@ -407,32 +505,6 @@ export default function App() {
     });
     setBookings(updatedBookings);
     persistState('crescent_bookings', updatedBookings);
-
-    // 2. Register standard tourism accommodation daily revenue
-    const todayDate = new Date().toISOString().split('T')[0];
-    const matchTrend = revenueTrend.find(t => t.date === todayDate);
-    if (matchTrend) {
-      const revisedTrend = revenueTrend.map(t => {
-        if (t.date === todayDate) {
-          return {
-            ...t,
-            accommodationRevUSD: parseFloat((t.accommodationRevUSD + amount).toFixed(2)),
-            totalRevUSD: parseFloat((t.totalRevUSD + amount).toFixed(2))
-          };
-        }
-        return t;
-      });
-      setRevenueTrend(revisedTrend);
-    } else {
-      const newPoint = {
-        date: todayDate,
-        accommodationRevUSD: amount,
-        posRevUSD: 0,
-        eventsRevUSD: 0,
-        totalRevUSD: amount
-      };
-      setRevenueTrend([...revenueTrend, newPoint]);
-    }
 
     // 3. Mark any corresponding Draft/Unpaid invoice for this booking as settled if payout completes totalPriceUSD
     const targetB = bookings.find(b => b.id === id);
@@ -508,14 +580,105 @@ export default function App() {
     }
   };
 
+  const lowStockCount = inventory.filter(item => item.stock <= item.minStockLevel).length;
+
+  // Account actions are carried out and audited by the server; the screen then reloads from it
+  const afterAccountChange = async (request: Promise<unknown>) => {
+    const failed = await attempt(request);
+    if (!failed) await syncRef.current?.refresh(true);
+    return failed;
+  };
+  const handleRequestPasswordReset = (email: string) => attempt(api('POST', '/forgot', { email }));
+  const handleDismissResetRequest = (userId: string) => { void afterAccountChange(api('DELETE', `/reset-requests/${userId}`)); };
+  const handleAddUser = (u: { name: string; email: string; role: OperationalRole; password: string }) => afterAccountChange(api('POST', '/users', u));
+  const handleUpdateUser = async (id: string, patch: { role?: OperationalRole; status?: AppUser['status']; password?: string }) => {
+    const failed = await afterAccountChange(api('PATCH', `/users/${id}`, patch));
+    if (failed && !patch.password) setSaveError(failed); // the password dialog shows its own errors
+    return failed;
+  };
+  const handleDeleteUser = (id: string) => {
+    void afterAccountChange(api('DELETE', `/users/${id}`)).then(failed => { if (failed) setSaveError(failed); });
+  };
+
+  const handleLogin = async (email: string, password: string) => {
+    try {
+      const res = await api<{ token: string }>('POST', '/login', { email, password });
+      touchActivity();
+      saveSessionToken(res.token);
+      setLogoutNotice('');
+      setCurrentTab('dashboard');
+      setToken(res.token);
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const handleChangePassword = (current: string, next: string) => attempt(api('POST', '/password', { current, next }));
+  const handleSessionTimeout = () => {
+    void attempt(api('POST', '/logout', { reason: 'timeout' }));
+    endSession(TIMEOUT_NOTICE);
+  };
+  const handleLogout = () => {
+    void attempt(api('POST', '/logout', {}));
+    endSession('');
+  };
+
+  // Kitchen staff own the status of dining-room orders
+  const KITCHEN_FLOW: Record<string, OrderStatus[]> = {
+    Pending: ['Processing', 'Paused'],
+    Processing: ['Ready for Collection', 'Paused'],
+    'Ready for Collection': ['Completed', 'Processing'],
+    Paused: ['Processing'],
+  };
+  const handleUpdateOrderStatus = (orderId: string, next: OrderStatus) => {
+    if (currentRole !== 'Chef/Kitchen' || !currentUser) return;
+    const order = orders.find(o => o.id === orderId);
+    if (!order || order.department !== 'Restaurant' || !KITCHEN_FLOW[order.status]?.includes(next)) return;
+    const updated = orders.map(o => (o.id === orderId ? { ...o, status: next, statusUpdatedAt: new Date().toISOString(), statusUpdatedBy: currentUser.name } : o));
+    setOrders(updated);
+    persistState('crescent_orders', updated);
+    appendAuditRecord('Kitchen Order Status', 'Kitchen & Restaurant', `Order ${order.orderNumber} (${order.tableOrRoom || 'no table'}): ${order.status} -> ${next}`);
+    appendLog(`Kitchen: order ${order.orderNumber} is now ${next}.`);
+  };
+
   // Navigation controller
   const navigateToTab = (tab: string) => {
+    if (!canAccess(currentRole, tab)) {
+      const msg = `Access denied: the ${currentRole} role cannot open ${pageLabel(tab)}.`;
+      setAccessNotice(msg);
+      appendLog(msg);
+      appendAuditRecord('Access Denied', 'Security Admin', `${currentUser?.name} (${currentRole}) tried to open ${pageLabel(tab)}`);
+      return;
+    }
+    setAccessNotice('');
     setCurrentTab(tab);
+    window.scrollTo(0, 0);
     appendLog(`Switched console viewpoint to ${tab.toUpperCase()} pane.`);
   };
 
+  const idle = useIdleTimeout(!!currentUser, handleSessionTimeout);
+
+  // Never render a page the signed-in role cannot access; fall back to the dashboard
+  const activeTab = canAccess(currentRole, currentTab) ? currentTab : 'dashboard';
+  useEffect(() => {
+    if (currentUser && activeTab !== currentTab) {
+      setAccessNotice(`Your role (${currentRole}) no longer has access to ${pageLabel(currentTab)}.`);
+      setCurrentTab('dashboard');
+    }
+  }, [currentUser, activeTab, currentTab, currentRole]);
+
+  if (token && !currentUser) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-sm text-slate-600">
+        <p role="status">{connected ? 'Loading resort data…' : 'Cannot reach the server. Retrying…'}</p>
+        <button onClick={handleLogout} className="text-xs font-semibold underline cursor-pointer">Back to sign in</button>
+      </div>
+    );
+  }
+  if (!currentUser) return <Login notice={logoutNotice} onLogin={handleLogin} onRequestPasswordReset={handleRequestPasswordReset} />;
+
   return (
-    <div className={`min-h-screen bg-slate-100 flex flex-col font-sans relative antialiased text-slate-800 theme-${activeTheme.toLowerCase().replace(' ', '-')} ${activeDensity === 'Compact' ? 'density-compact' : ''}`}>
+    <div className={`min-h-screen flex flex-col font-sans relative antialiased text-slate-800`}>
       
       {/* Dynamic Sync Confirmed Successful Overlay Modal */}
       <AnimatePresence>
@@ -532,7 +695,7 @@ export default function App() {
               exit={{ scale: 0.95 }}
               className="bg-white p-5 rounded border border-slate-200 shadow-xl w-full max-w-sm text-center space-y-4"
             >
-              <div className="h-10 w-10 rounded-full bg-teal-50 text-teal-600 flex items-center justify-center mx-auto">
+              <div className="h-10 w-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
                 <CheckCircle className="h-6 w-6" />
               </div>
               <div className="space-y-1">
@@ -544,7 +707,7 @@ export default function App() {
 
               <button 
                 onClick={() => setSyncedOverlay(false)}
-                className="w-full text-xs font-mono bg-teal-600 py-2 rounded text-white font-bold hover:bg-teal-700 transition-colors cursor-pointer"
+                className="w-full text-xs bg-indigo-600 py-2 rounded text-white font-bold hover:bg-indigo-700 transition-colors cursor-pointer"
               >
                 Return to Cockpit
               </button>
@@ -566,8 +729,8 @@ export default function App() {
               {/* Header */}
               <div className="flex justify-between items-center border-b pb-3">
                 <div className="flex items-center gap-2">
-                  <Mail className="h-4 w-4 text-teal-600" />
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Sent Comms Receipts</h3>
+                  <Mail className="h-4 w-4 text-indigo-600" />
+                  <h3 className="text-xs font-bold text-slate-900">Sent Comms Receipts</h3>
                 </div>
                 <button 
                   onClick={() => setShowInboxes(false)}
@@ -581,37 +744,37 @@ export default function App() {
                 <div className="py-24 text-center text-slate-450">
                   <Mail className="h-10 w-10 text-slate-300 mx-auto mb-2" />
                   <p className="text-xs font-bold">No emails dispatched this session.</p>
-                  <p className="text-[10px] text-slate-400 mt-1">Actions like updating or creating bookings trigger automatic receipts.</p>
+                  <p className="text-xs text-slate-400 mt-1">Actions like updating or creating bookings trigger automatic receipts.</p>
                 </div>
               ) : (
                 <div className="space-y-3">
                   {notifications.map(not => (
                     <div key={not.id} className="p-3 bg-slate-50 border border-slate-200 rounded text-xs space-y-1.5">
                       <div className="flex justify-between items-start">
-                        <span className="text-[9px] font-mono bg-emerald-50 text-emerald-850 border border-emerald-100 font-bold px-1.5 py-0.5 rounded">
+                        <span className="text-[11px] bg-emerald-50 text-emerald-850 border border-emerald-100 font-bold px-1.5 py-0.5 rounded">
                           DISPATCHED {not.type}
                         </span>
-                        <span className="text-[9px] text-slate-400 font-mono">ID: {not.id}</span>
+                        <span className="text-[11px] text-slate-400">ID: {not.id}</span>
                       </div>
                       
                       <div>
-                        <span className="text-[9px] text-slate-400 block font-mono">RECIPIENT:</span>
+                        <span className="text-[11px] text-slate-400 block">RECIPIENT:</span>
                         <strong className="text-slate-800 text-[11px] block">{not.guestName} &lt;{not.guestEmail}&gt;</strong>
                       </div>
 
-                      <div className="bg-white p-2 rounded border border-slate-150 font-mono text-[9px] text-slate-655 overflow-x-auto">
+                      <div className="bg-white p-2 rounded border border-slate-150 text-[11px] text-slate-655 overflow-x-auto">
                         <strong>Subject:</strong> {not.subject}<br/><br/>
                         {not.body}
                       </div>
 
-                      <span className="text-[9px] text-slate-400 block text-right">Sent: {new Date(not.sentTime).toLocaleTimeString()}</span>
+                      <span className="text-[11px] text-slate-400 block text-right">Sent: {new Date(not.sentTime).toLocaleTimeString()}</span>
                     </div>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="pt-3 border-t text-center text-[9px] text-slate-400 font-mono">
+            <div className="pt-3 border-t text-center text-[11px] text-slate-400">
               The Crescent Auto-Comms Hub v2.1
             </div>
           </motion.div>
@@ -631,8 +794,8 @@ export default function App() {
               {/* Header */}
               <div className="flex justify-between items-center border-b pb-3">
                 <div className="flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 text-rose-600 animate-pulse" />
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Low-Stock Active Alerts</h3>
+                  <ShieldAlert className="h-4 w-4 text-rose-600" />
+                  <h3 className="text-xs font-bold text-slate-900">Low-Stock Active Alerts</h3>
                 </div>
                 <button 
                   onClick={() => setShowLowStockBox(false)}
@@ -646,34 +809,35 @@ export default function App() {
                 <div className="py-24 text-center text-slate-450 font-sans">
                   <CheckCircle className="h-10 w-10 text-emerald-500 mx-auto mb-2" />
                   <p className="text-xs font-bold text-slate-800">All inventory floors stable.</p>
-                  <p className="text-[10px] text-slate-400 mt-1">Every active division is stocked above defined minimum safety thresholds.</p>
+                  <p className="text-xs text-slate-400 mt-1">Every active division is stocked above defined minimum safety thresholds.</p>
                 </div>
               ) : (
-                <div className="space-y-3 font-mono">
+                <div className="space-y-3">
                   {inventory.filter(item => item.stock <= item.minStockLevel).map(item => (
                     <div key={item.id} className="p-3 bg-rose-50/40 border border-rose-100 rounded text-xs space-y-2 text-left">
                       <div className="flex justify-between items-start">
-                        <span className="text-[9px] font-mono bg-rose-100 text-rose-800 font-bold px-1.5 py-0.5 rounded uppercase">
+                        <span className="text-[11px] bg-rose-100 text-rose-800 font-bold px-1.5 py-0.5 rounded">
                           {item.department} ALERT
                         </span>
-                        <span className="text-[8.5px] text-slate-450 font-mono">ID: {item.sku}</span>
+                        <span className="text-[11px] text-slate-450">ID: {item.sku}</span>
                       </div>
                       
                       <div>
                         <strong className="text-slate-900 text-[11px] block text-left">{item.name}</strong>
-                        <div className="text-[10px] text-slate-655 mt-1 space-y-0.5 leading-snug">
+                        <div className="text-xs text-slate-655 mt-1 space-y-0.5 leading-snug">
                           <div>Current: <strong className="text-rose-600">{item.stock} {item.unit}</strong></div>
                           <div>Safety Limit: <strong className="text-slate-705">{item.minStockLevel} {item.unit}</strong></div>
                         </div>
                       </div>
 
+                      {canAccess(currentRole, 'inventory') ? (
                       <div className="flex items-center gap-1.5 pt-2 border-t border-rose-100/60 justify-between">
                         <button
                           onClick={() => {
                             handleUpdateStock(item.id, 10);
                             appendLog(`Top-up (Alert Rail): Augmented ${item.name} stock level (+10 ${item.unit}).`);
                           }}
-                          className="bg-slate-900 hover:bg-slate-800 text-white text-[9.5px] font-bold py-1 px-2.5 rounded transition-all cursor-pointer leading-none"
+                          className="bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold py-1 px-2.5 rounded transition-all cursor-pointer leading-none"
                         >
                           Bulk Intake +10
                         </button>
@@ -682,303 +846,130 @@ export default function App() {
                             setShowLowStockBox(false);
                             navigateToTab('inventory');
                           }}
-                          className="border border-slate-205 text-slate-600 hover:bg-slate-50 text-[9.5px] font-bold py-1 px-2 rounded transition-all cursor-pointer leading-none"
+                          className="border border-slate-205 text-slate-600 hover:bg-slate-50 text-[11px] font-bold py-1 px-2 rounded transition-all cursor-pointer leading-none"
                         >
                           Locate SKU
                         </button>
                       </div>
+                      ) : (
+                        <p className="pt-2 border-t border-rose-100/60 text-[11px] text-slate-500">Restocking is handled by Inventory staff.</p>
+                      )}
                     </div>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="pt-3 border-t text-center text-[9px] text-slate-400 font-mono">
+            <div className="pt-3 border-t text-center text-[11px] text-slate-400">
               The Crescent Supply-Chains Alert v2.1
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+      {idle.secondsLeft !== null && <SessionWarning secondsLeft={idle.secondsLeft} onStay={idle.stayActive} onSignOut={handleLogout} />}
+      {activityUserId && users.find(u => u.id === activityUserId) && (
+        <UserActivityModal user={users.find(u => u.id === activityUserId)!} audits={audits} isSelf={activityUserId === currentUser.id} onClose={() => setActivityUserId(null)} onExported={count => appendAuditRecord('Export Activity Log', 'Security Admin', `Exported ${count} activity record${count === 1 ? '' : 's'} for ${users.find(u => u.id === activityUserId)?.name} to CSV`)} />
+      )}
+      {showChangePw && <ChangePasswordModal user={currentUser} onClose={() => setShowChangePw(false)} onChange={handleChangePassword} />}
+      <div className="flex-1 flex flex-col lg:flex-row items-stretch">
+        <Sidebar currentTab={activeTab} onTabChange={navigateToTab} currentRole={currentRole} />
 
-      {/* Staff Accessibility & User Settings Panel Drawer */}
-      <AnimatePresence>
-        {showSettings && (
-          <motion.div 
-            initial={{ x: 320, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: 320, opacity: 0 }}
-            className="fixed right-0 top-0 bottom-0 w-80 sm:w-96 bg-white shadow-2xl border-l border-slate-200 z-40 p-5 flex flex-col justify-between"
-          >
-            <div className="space-y-5 flex-1 overflow-y-auto">
-              {/* Header */}
-              <div className="flex justify-between items-center border-b pb-3">
-                <div className="flex items-center gap-2">
-                  <Settings className="h-4 w-4 text-teal-650" />
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Staff Terminal Settings</h3>
+        <div className="flex-1 flex flex-col min-w-0">
+          <header className="h-16 bg-white/70 backdrop-blur border-b border-white px-6 sticky top-0 z-20 flex items-center justify-between shrink-0">
+            <h2 className="text-xl font-bold text-slate-900">{TAB_TITLES[activeTab] || 'Dashboard'}</h2>
+            <div className="flex items-center gap-2">
+              <span
+                role="status"
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs border ${isOffline ? 'bg-amber-50 border-amber-200 text-amber-700' : 'bg-white border-slate-200 text-slate-600'}`}
+                title={isOffline ? 'Cannot reach the server' : 'Connected to the server'}
+              >
+                {isOffline ? <WifiOff className="h-3.5 w-3.5" /> : <Wifi className="h-3.5 w-3.5" />}
+                {isOffline ? 'Offline' : 'Online'}
+              </span>
+              <div className="hidden sm:flex items-center gap-2 pl-2 pr-1 py-1 border border-slate-200 rounded-lg bg-white" title={currentUser.email}>
+                <div className="leading-tight text-right">
+                  <div className="text-xs font-semibold text-slate-800">{currentUser.name}</div>
+                  <div className="text-[11px] text-slate-500">{currentRole}</div>
                 </div>
-                <button 
-                  onClick={() => setShowSettings(false)}
-                  className="p-1 rounded text-slate-400 hover:bg-slate-50 cursor-pointer"
+                <button
+                  onClick={() => setActivityUserId(currentUser.id)}
+                  className="text-xs font-semibold px-2 py-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
-                  <X className="h-4 w-4" />
+                  My activity
+                </button>
+                <button
+                  onClick={() => setShowChangePw(true)}
+                  className="text-xs font-semibold px-2 py-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Change password
+                </button>
+                <button
+                  onClick={handleLogout}
+                  className="text-xs font-semibold px-2 py-1 rounded-md bg-brand-800 text-gold-100 hover:bg-brand-900 cursor-pointer"
+                >
+                  Sign out
                 </button>
               </div>
-
-              {/* Theme selection container */}
-              <div className="space-y-3">
-                <div className="flex items-center gap-1.5 text-slate-400">
-                  <Palette className="h-3.5 w-3.5 text-teal-500" />
-                  <span className="text-[10px] font-mono tracking-wider font-bold uppercase text-slate-500">High-Density Themes</span>
-                </div>
-                
-                <p className="text-[10px] text-slate-400 font-sans leading-relaxed">
-                  Toggle between color profiles specifically optimized for high-density visibility in different work environment lighting.
-                </p>
-
-                <div className="grid grid-cols-1 gap-2">
-                  {/* Midnight Theme Options Card */}
-                  <button
-                    onClick={() => handleThemeChange('Midnight')}
-                    className={`w-full p-3 rounded border text-left flex items-start gap-3 transition-all cursor-pointer ${
-                      activeTheme === 'Midnight' 
-                        ? 'bg-slate-900 border-slate-950 text-white shadow-sm ring-1 ring-teal-500' 
-                        : 'bg-slate-50 border-slate-200 text-slate-705 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className="mt-0.5 p-1 bg-slate-950 rounded text-amber-500">
-                      <Moon className="h-4 w-4 text-amber-500" />
-                    </div>
-                    <div className="space-y-0.5">
-                      <span className="text-xs font-bold block uppercase tracking-wide">Midnight Blue</span>
-                      <span className="text-[9px] block text-slate-400">Low-light optimized, high-visibility dark mode with bold amber details.</span>
-                    </div>
-                  </button>
-
-                  {/* Slate Theme Options Card */}
-                  <button
-                    onClick={() => handleThemeChange('Slate')}
-                    className={`w-full p-3 rounded border text-left flex items-start gap-3 transition-all cursor-pointer ${
-                      activeTheme === 'Slate' 
-                        ? 'bg-slate-800 border-slate-900 text-white shadow-sm ring-1 ring-teal-500' 
-                        : 'bg-slate-50 border-slate-200 text-slate-705 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className="mt-0.5 p-1 bg-slate-700 rounded text-teal-400">
-                      <Sliders className="h-4 w-4" />
-                    </div>
-                    <div className="space-y-0.5">
-                      <span className="text-xs font-bold block uppercase tracking-wide">Slate Gray</span>
-                      <span className="text-[9px] block text-slate-400">Premium cool aesthetic dark mode to decrease eye-fatigue.</span>
-                    </div>
-                  </button>
-
-                  {/* Clean White Theme Options Card */}
-                  <button
-                    onClick={() => handleThemeChange('Clean White')}
-                    className={`w-full p-3 rounded border text-left flex items-start gap-3 transition-all cursor-pointer ${
-                      activeTheme === 'Clean White' 
-                        ? 'bg-slate-50 border-slate-350 text-slate-950 shadow-sm ring-1 ring-teal-500' 
-                        : 'bg-white border-slate-200 text-slate-705 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="mt-0.5 p-1 bg-slate-100 border rounded text-teal-600">
-                      <Sun className="h-4 w-4" />
-                    </div>
-                    <div className="space-y-0.5">
-                      <span className="text-xs font-bold block uppercase tracking-wide">Clean White</span>
-                      <span className="text-[9px] block text-slate-400">Maximized daylight contrast white background with crisp graphite text.</span>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Layout Density Segment */}
-              <div className="space-y-3 pt-4 border-t border-slate-100">
-                <div className="flex items-center gap-1.5 text-slate-400">
-                  <Eye className="h-3.5 w-3.5 text-teal-500" />
-                  <span className="text-[10px] font-mono tracking-wider font-bold uppercase text-slate-500">Interface Density</span>
-                </div>
-
-                <p className="text-[10px] text-slate-400 font-sans leading-relaxed">
-                  Compact modes decrease margins and scale grids so you can read and manage more data without scrolling.
-                </p>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => handleDensityChange('Standard')}
-                    className={`p-2 rounded border text-center transition-all cursor-pointer text-xs font-bold font-mono ${
-                      activeDensity === 'Standard'
-                        ? 'bg-teal-650 border-teal-600 text-white'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    Standard
-                  </button>
-                  <button
-                    onClick={() => handleDensityChange('Compact')}
-                    className={`p-2 rounded border text-center transition-all cursor-pointer text-xs font-bold font-mono ${
-                      activeDensity === 'Compact'
-                        ? 'bg-teal-650 border-teal-600 text-white'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    Compact (HD)
-                  </button>
-                </div>
-              </div>
-
-              {/* System info / diagnostics */}
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded text-[9px] font-mono text-slate-500 space-y-1">
-                <div className="flex justify-between">
-                  <span>TERMINAL DEVICE:</span>
-                  <span className="font-bold text-slate-700">MOBILE_COCKPIT_LITE</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>ACTIVE RENDERER:</span>
-                  <span className="font-bold text-slate-700">HARDWARE_GPU</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>STORAGE MODE:</span>
-                  <span className="font-bold text-slate-700">PERSISTENT_LOCAL_STORAGE</span>
-                </div>
-              </div>
-
-            </div>
-
-            <div className="pt-3 border-t text-center text-[9px] text-slate-400 font-mono">
-              The Crescent Operators Cabin v2.1
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Main Structural Split: Left Sidebar + Right High-Density Panel */}
-      <div className="flex-1 flex flex-col lg:flex-row items-stretch overflow-hidden">
-        
-        {/* Left rail menu components with teal details */}
-        <Sidebar 
-          currentTab={currentTab}
-          onTabChange={navigateToTab}
-          currentRole={currentRole}
-          onRoleChange={(role) => {
-            setCurrentRole(role);
-            appendLog(`Clearance role shifted to ${role}. Access parameters adjusted.`);
-          }}
-          isOffline={isOffline}
-          onOfflineToggle={() => {
-            const state = !isOffline;
-            setIsOffline(state);
-            appendLog(`System parameters shifted to ${state ? 'OFFLINE_COMPANION' : 'ONLINE_SYNCHRONIZED'}.`);
-          }}
-          onToggleSettings={() => setShowSettings(!showSettings)}
-        />
-
-        {/* Right workspace: Header + Content Viewport + Status footer */}
-        <div className="flex-1 flex flex-col overflow-y-auto">
-          
-          {/* High Density Top Controls Bar */}
-          <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between shrink-0 shadow-sm z-10">
-            <div className="flex items-center gap-4 lg:gap-6 flex-1">
-              
-              {/* Intelligent Quick-Search Anchor */}
-              <div className="relative">
-                <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 text-xs">🔍</span>
-                <input 
-                  type="text" 
-                  placeholder="Search Guest, Invoice, Stock..." 
-                  className="pl-9 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs w-56 sm:w-64 md:w-80 font-sans focus:ring-1 focus:ring-teal-500 focus:outline-none focus:bg-white transition-colors"
-                  title="Operational Lookup"
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val.trim() !== '') {
-                      // Silently logged
-                      appendLog(`Query lookup submitted: "${val}"`);
-                    }
-                  }}
-                />
-              </div>
-
-              <div className="hidden md:block h-6 w-[1px] bg-slate-200"></div>
-
-              {/* Secure Token Clearance Badge */}
-              <div className="hidden md:flex items-center gap-2">
-                <span className="text-[10px] uppercase font-mono font-bold tracking-wider text-slate-400">LEDGER CONTEXT:</span>
-                <span className="text-xs px-2 py-0.5 bg-teal-50 border border-teal-100 text-teal-700 font-bold font-mono rounded">
-                  {currentRole.toUpperCase()} CLEARANCE
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-4 shrink-0">
-              
-              {/* Bell / Receipt Trigger */}
-              <button 
+              <button
+                onClick={() => setShowChangePw(true)}
+                className="sm:hidden text-xs font-semibold px-2 py-1.5 rounded-md border border-slate-200 text-slate-600 cursor-pointer"
+              >
+                Password
+              </button>
+              <button
+                onClick={handleLogout}
+                className="sm:hidden text-xs font-semibold px-2 py-1.5 rounded-md bg-brand-800 text-gold-100 cursor-pointer"
+                aria-label="Sign out"
+              >
+                Sign out
+              </button>
+              <button
                 onClick={() => setShowInboxes(!showInboxes)}
-                className="p-2 text-slate-400 hover:text-teal-600 relative transition-colors cursor-pointer rounded hover:bg-slate-50"
-                title="Inspect Dispatch Registers"
+                className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-50 rounded-md relative cursor-pointer"
+                title="Sent notifications"
               >
-                🔔 {notifications.length > 0 && (
-                  <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white animate-pulse"></span>
-                )}
+                <Bell className="h-4 w-4" />
+                {notifications.length > 0 && <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-indigo-500 rounded-full"></span>}
               </button>
-
-              <div className="h-6 w-[1px] bg-slate-200"></div>
-
-              {/* Low Stock Notification Badge Trigger */}
-              <button 
+              <button
                 onClick={() => setShowLowStockBox(!showLowStockBox)}
-                className={`p-1.5 px-2 relative transition-all duration-300 cursor-pointer rounded flex items-center justify-center gap-1.5 ${
-                  inventory.filter(item => item.stock <= item.minStockLevel).length > 0 
-                  ? 'text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/50 animate-pulse' 
-                  : 'text-slate-400 hover:text-teal-600 hover:bg-slate-50'
-                }`}
-                title="Critical Supply Checkups"
+                className={`p-2 rounded-md flex items-center gap-1 cursor-pointer hover:bg-slate-50 ${lowStockCount > 0 ? 'text-rose-600' : 'text-slate-500 hover:text-indigo-600'}`}
+                title="Low stock alerts"
               >
-                <AlertTriangle className={`h-4 w-4 ${inventory.filter(item => item.stock <= item.minStockLevel).length > 0 ? 'text-rose-650' : ''}`} />
-                {inventory.filter(item => item.stock <= item.minStockLevel).length > 0 && (
-                  <span className="text-[9.5px] font-mono font-bold bg-rose-600 text-white px-1.5 py-0.2 rounded-full leading-tight">
-                    {inventory.filter(item => item.stock <= item.minStockLevel).length}
-                  </span>
-                )}
+                <AlertTriangle className="h-4 w-4" />
+                {lowStockCount > 0 && <span className="text-xs font-medium">{lowStockCount}</span>}
               </button>
-
-              <div className="h-6 w-[1px] bg-slate-200"></div>
-
-              {/* Settings / Interface Preferences Toggle */}
-              <button 
-                onClick={() => setShowSettings(!showSettings)}
-                className="p-2 text-slate-400 hover:text-teal-600 transition-colors cursor-pointer rounded hover:bg-slate-50 flex items-center justify-center animate-[spin_40s_linear_infinite]"
-                title="System Themes and Visibility Options"
-              >
-                <Settings className="h-4 w-4" />
-              </button>
-
-              <div className="h-6 w-[1px] bg-slate-200"></div>
-
-              {/* Profile Bubble */}
-              <div className="flex items-center gap-2.5">
-                <div className="text-right hidden sm:block">
-                  <p className="text-xs font-bold text-slate-900 leading-tight">Ops Officer</p>
-                  <p className="text-[10px] text-slate-400 font-mono tracking-tighter uppercase">{currentRole}</p>
-                </div>
-                <div className="w-8 h-8 rounded bg-teal-600 text-white font-mono font-bold text-xs flex items-center justify-center select-none shadow-sm">
-                  {currentRole.slice(0, 2).toUpperCase()}
-                </div>
-              </div>
             </div>
           </header>
 
           {/* Core Content Segment with Tight Responsive Padding */}
           <main className="flex-1 p-4 md:p-5 lg:p-6 space-y-4 max-w-7xl w-full mx-auto">
+            {isOffline && (
+              <div role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+                Cannot reach the server. Changes made now are not saved until the connection returns, so keep this page open.
+              </div>
+            )}
+            {saveError && (
+              <div role="alert" className="flex items-start justify-between gap-3 text-sm text-red-800 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+                <span><strong>Your last change was not saved.</strong> {saveError} The screen now shows the latest data, so please check it and try again.</span>
+                <button onClick={() => setSaveError('')} aria-label="Dismiss" className="font-bold cursor-pointer">×</button>
+              </div>
+            )}
+            {accessNotice && (
+              <div role="alert" className="flex items-start justify-between gap-3 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+                <span>{accessNotice}</span>
+                <button onClick={() => setAccessNotice('')} aria-label="Dismiss" className="text-amber-700 hover:text-amber-900 cursor-pointer font-bold">×</button>
+              </div>
+            )}
             <AnimatePresence mode="wait">
               <motion.div
-                key={currentTab}
+                key={activeTab}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.12 }}
               >
-                {currentTab === 'dashboard' && (
+                {activeTab === 'dashboard' && (
                   <Dashboard 
                     bookings={bookings}
                     inventory={inventory}
@@ -987,11 +978,12 @@ export default function App() {
                     role={currentRole}
                     isOffline={isOffline}
                     onNavigate={navigateToTab}
+                    canNavigate={tab => canAccess(currentRole, tab)}
                     onUpdateBookingStatus={handleUpdateBookingStatus}
                   />
                 )}
 
-                {currentTab === 'bookings' && (
+                {activeTab === 'bookings' && (
                   <Bookings 
                     bookings={bookings}
                     staff={staff}
@@ -1002,21 +994,28 @@ export default function App() {
                   />
                 )}
 
-                {currentTab === 'pos' && (
+                {activeTab === 'pos' && (
                   <POS 
                     posItems={posItems}
+                    inventory={inventory}
                     orders={orders}
                     bookings={bookings}
                     staff={staff}
                     role={currentRole}
                     isOffline={isOffline}
                     onAddOrder={handleAddOrder}
+                    onAddPosItem={handleAddPosItem}
+                    onUpdatePosItem={handleUpdatePosItem}
+                    onRemovePosItem={handleRemovePosItem}
+                    onRestoreDefaultItems={handleRestoreDefaultItems}
+                    onUpdateBookingDetails={handleUpdateBookingDetails}
+                    onUpdateBookingStatus={handleUpdateBookingStatus}
                     onAddMessage={appendLog}
                     onPayBookingAccommodation={handlePayBookingAccommodation}
                   />
                 )}
 
-                {currentTab === 'guestledger' && (
+                {activeTab === 'guestledger' && (
                   <GuestLedger 
                     bookings={bookings}
                     invoices={invoices}
@@ -1028,7 +1027,16 @@ export default function App() {
                   />
                 )}
 
-                {currentTab === 'inventory' && (
+                {activeTab === 'kitchen' && (
+                  <Kitchen
+                    orders={orders}
+                    staff={staff}
+                    role={currentRole}
+                    onUpdateStatus={handleUpdateOrderStatus}
+                  />
+                )}
+
+                {activeTab === 'inventory' && (
                   <Inventory 
                     inventory={inventory}
                     orders={orders}
@@ -1039,7 +1047,7 @@ export default function App() {
                   />
                 )}
 
-                {currentTab === 'scheduling' && (
+                {activeTab === 'scheduling' && (
                   <Scheduling 
                     staff={staff}
                     role={currentRole}
@@ -1051,7 +1059,7 @@ export default function App() {
                   />
                 )}
 
-                {currentTab === 'billing' && (
+                {activeTab === 'billing' && (
                   <Billing 
                     invoices={invoices}
                     bookings={bookings}
@@ -1063,18 +1071,33 @@ export default function App() {
                   />
                 )}
 
-                {currentTab === 'analytics' && (
+                {activeTab === 'analytics' && (
                   <Analytics 
                     revenueTrend={revenueTrend}
                     invoices={invoices}
                     bookings={bookings}
-                    activeTheme={activeTheme}
+                    orders={orders}
                     onTriggerNotificationLog={handleTriggerNotificationLog}
                     onAddMessage={appendLog}
                   />
                 )}
 
-                {currentTab === 'auditlogs' && (
+                {activeTab === 'users' && (
+                  <UserManagement
+                    users={users}
+                    currentRole={currentRole}
+                    currentUserId={currentUser.id}
+                    audits={audits}
+                    onViewActivity={setActivityUserId}
+                    resetRequests={resetRequests}
+                    onDismissResetRequest={handleDismissResetRequest}
+                    onAddUser={handleAddUser}
+                    onUpdateUser={handleUpdateUser}
+                    onDeleteUser={handleDeleteUser}
+                  />
+                )}
+
+                {activeTab === 'auditlogs' && (
                   <AuditLogs 
                     audits={audits}
                     role={currentRole}
@@ -1086,33 +1109,6 @@ export default function App() {
             </AnimatePresence>
           </main>
 
-          {/* High Density Standard Status Line Footer */}
-          <footer className="h-8 bg-white border-t border-slate-200 px-6 flex items-center justify-between text-[10px] text-slate-500 shrink-0 font-sans select-none">
-            <div className="flex gap-4 items-center">
-              <span className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                System Health: <strong className="text-emerald-600 font-bold uppercase">Optimal</strong>
-              </span>
-              <span className="hidden sm:inline text-slate-300">|</span>
-              <span className="hidden sm:flex items-center gap-1">
-                Sync Latency: <strong className="text-slate-700 font-mono">14ms</strong>
-              </span>
-              <span className="hidden md:inline text-slate-300">|</span>
-              
-              {/* Compact Dynamic Log Feed Scroller */}
-              <span className="hidden md:flex items-center gap-1 max-w-sm truncate text-slate-450 italic">
-                Logs: <span className="text-slate-600 font-mono font-medium ml-1 truncate">{systemLogs[0] || 'Idle secure monitoring.'}</span>
-              </span>
-            </div>
-
-            <div className="flex gap-4 items-center">
-              <span className="hidden lg:inline italic text-slate-400">
-                Receipts: <strong className="text-slate-650 font-bold font-mono">{notifications.length} Issued</strong>
-              </span>
-              <span className="text-slate-300 hidden lg:inline">|</span>
-              <span className="font-mono text-slate-400 uppercase">SERVER_NODE: HQ-01</span>
-            </div>
-          </footer>
 
         </div>
 
