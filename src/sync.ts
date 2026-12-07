@@ -5,7 +5,7 @@ import { uid } from './utils';
 // Keeps the browser in step with the server database.
 // Local changes are sent as one atomic batch per user action; other computers' changes arrive by polling.
 
-export type Collection = 'bookings' | 'inventory' | 'posItems' | 'posDeleted' | 'orders' | 'staff' | 'invoices' | 'notifications' | 'audits' | 'settings' | 'goodsReceived' | 'quotations';
+export type Collection = 'bookings' | 'inventory' | 'posItems' | 'posDeleted' | 'orders' | 'staff' | 'invoices' | 'notifications' | 'audits' | 'settings' | 'goodsReceived' | 'quotations' | 'posSessions';
 
 export interface Snapshot {
   rev: string;

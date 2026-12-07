@@ -97,6 +97,7 @@ export interface POSReturn {
   amountUSD: number;
   amount: number; // refunded, in the currency of the sale
   restocked: boolean;
+  refundSessionId?: string; // POS session whose drawer gave the money back
 }
 
 export interface POSOrder {
@@ -108,7 +109,9 @@ export interface POSOrder {
   vatRate?: number; // VAT percent in force when sold
   paymentMethod?: 'Cash' | 'Card' | 'Mobile Pay'; // when the till knows how it was paid
   soldBy?: string; // signed-in user who rang up the sale, set by the server
-  voided?: { at: string; by: string; reason: string };
+  terminal?: string; // POS terminal it was rung on
+  sessionId?: string; // POS session it belongs to
+  voided?: { at: string; by: string; reason: string; refundSessionId?: string };
   returns?: POSReturn[];
   id: string;
   orderNumber: string;
@@ -135,6 +138,30 @@ export interface StaffSchedule {
   hourlyRateUSD: number;
   hoursLogged: number;
   syncStatus: 'Synced' | 'PendingOffline';
+}
+
+// One opening-to-closing period of a POS terminal. Closing it produces the Z-report.
+export interface PosSession {
+  id: string;
+  terminal: string;
+  status: 'Open' | 'Closed';
+  openedAt: string;
+  openedBy: string;
+  openedById: string;
+  openingFloat: Record<string, number>; // cash in the drawer at the start, per currency
+  report?: ZReport;
+}
+
+export interface ZReport {
+  zNumber: string;
+  closedAt: string;
+  closedBy: string;
+  notes: string;
+  cash: { currency: CurrencyType; rate: number; openingFloat: number; sales: number; refunds: number; expected: number; counted: number; difference: number }[];
+  payments: { method: string; currency: CurrencyType; count: number; amount: number; amountUSD: number }[];
+  items: { name: string; quantity: number; amountUSD: number }[];
+  totals: { receipts: number; grossUSD: number; voidCount: number; voidsUSD: number; returnCount: number; returnsUSD: number; netUSD: number; vatUSD: number };
+  transactions: { at: string; receipt: string; type: string; method: string; currency: CurrencyType; amount: number; by: string }[];
 }
 
 export type QuotationStatus = 'Draft' | 'Sent' | 'Accepted' | 'Declined';

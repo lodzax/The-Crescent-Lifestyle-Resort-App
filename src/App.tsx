@@ -33,7 +33,7 @@ import { motion, AnimatePresence } from 'motion/react';
 // Import Types
 import { 
   GuestBooking, 
-  InventoryItem, CurrencyType, GoodsReceipt, Quotation, 
+  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, 
   POSItem, 
   POSOrder, 
   StaffSchedule, 
@@ -70,6 +70,7 @@ import GoodsReceiving from './components/GoodsReceiving';
 import Quotations from './components/Quotations';
 import Sales from './components/Sales';
 import Transactions from './components/Transactions';
+import ZReports from './components/ZReports';
 import { netOrders } from './sales';
 import { billedIn } from './invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from './vat';
@@ -79,7 +80,7 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', billing: 'Billing', quotations: 'Quotations', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
@@ -115,6 +116,7 @@ export default function App() {
   const [staff, setStaff] = useState<StaffSchedule[]>([]);
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [posSessions, setPosSessions] = useState<PosSession[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
   // Sales less voids and returns
   const liveOrders = useMemo(() => netOrders(orders), [orders]);
@@ -148,6 +150,7 @@ export default function App() {
     setCompany({ ...DEFAULT_COMPANY, ...c.settings[0] });
     setGoodsReceipts(c.goodsReceived);
     setQuotations(c.quotations);
+    setPosSessions(c.posSessions);
     setUsers(s.users);
     setResetRequests(s.resetRequests);
     setSessionUserId(s.me);
@@ -297,6 +300,17 @@ export default function App() {
   // The server does the work (stock, invoice, audit) in one step; the screen then reloads from it
   const handleSaleAction = async (orderId: string, action: 'void' | 'return', body: object) => {
     await api('POST', `/sales/${encodeURIComponent(orderId)}/${action}`, body);
+    await syncRef.current?.refresh(true);
+  };
+
+  const handleOpenSession = async (terminal: string, openingFloat: Record<string, number>) => {
+    await api('POST', '/pos-sessions', { terminal, openingFloat });
+    await syncRef.current?.refresh(true);
+  };
+  const handleCloseSession = async (id: string, counted: Record<string, number>, notes: string) => {
+    // A sale still on its way to the server would be missing from the Z-report
+    if (syncRef.current?.hasUnsaved()) throw new Error('Some sales are still being saved. Wait a moment, then close the session.');
+    await api('POST', `/pos-sessions/${encodeURIComponent(id)}/close`, { counted, notes });
     await syncRef.current?.refresh(true);
   };
 
@@ -1050,6 +1064,11 @@ export default function App() {
                 {activeTab === 'pos' && (
                   <POS 
                     company={company}
+                    sessions={posSessions}
+                    userId={currentUser.id}
+                    canCloseAny={canAccess(currentRole, 'sales')}
+                    onOpenSession={handleOpenSession}
+                    onCloseSession={handleCloseSession}
                     posItems={posItems}
                     inventory={inventory}
                     orders={orders}
@@ -1091,6 +1110,8 @@ export default function App() {
                 )}
 
                 {activeTab === 'transactions' && <Transactions orders={orders} />}
+
+                {activeTab === 'zreports' && <ZReports sessions={posSessions} company={company} />}
 
                 {activeTab === 'kitchen' && (
                   <Kitchen

@@ -6,12 +6,14 @@ import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordCol
 import { ALL_ROLES, canAccess } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
-import { BillingInvoice, OperationalRole, POSOrder, POSReturn } from '../src/types';
+import { BillingInvoice, OperationalRole, POSOrder, POSReturn, PosSession } from '../src/types';
+import { TILL_CURRENCIES } from '../src/saleMoney';
+import { buildZReport } from '../src/zReport';
 import { DEFAULT_COMPANY } from '../src/company';
 import { currencyRates, isStockTracked } from '../src/data';
 import { billedIn } from '../src/invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from '../src/vat';
-import { isStayPayment, returnValue, returnableQuantity, saleAmounts } from '../src/sales';
+import { TERMINALS, isStayPayment, returnValue, returnableQuantity, saleAmounts, terminalOf } from '../src/sales';
 
 interface SessionUser { id: string; name: string; email: string; role: OperationalRole; tokenHash: string }
 type Req = Request & { user: SessionUser };
@@ -93,6 +95,78 @@ async function nextQuoteNumber(c: PoolConnection): Promise<string> {
   return `QUO-CRES-${new Date().getFullYear()}-${String(Number(row.n) + 1).padStart(4, '0')}`;
 }
 
+// ---- POS sessions ----
+async function posSessions(c: PoolConnection): Promise<PosSession[]> {
+  const [rows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'posSessions'");
+  return rows.map(r => JSON.parse(r.data));
+}
+const openSessionOn = async (c: PoolConnection, terminal: string) =>
+  (await posSessions(c)).find(s => s.terminal === terminal && s.status === 'Open');
+
+// One amount per till currency, each of which must be given (zero is fine)
+function cashAmounts(input: any, message: string): Record<string, number> {
+  return Object.fromEntries(TILL_CURRENCIES.map(code => {
+    const value = input?.[code];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1e9) throw new HttpError(400, message);
+    return [code, Math.round(value * 100) / 100];
+  }));
+}
+
+async function openPosSession(c: PoolConnection, user: SessionUser, body: any) {
+  const terminal = String(body?.terminal || '');
+  if (!TERMINALS.includes(terminal)) throw new HttpError(400, 'Unknown terminal.');
+  const openingFloat = cashAmounts(body.openingFloat, 'Enter the opening cash for each currency (0 if none).');
+  const open = await openSessionOn(c, terminal);
+  if (open) throw new HttpError(409, `${terminal} already has a session open by ${open.openedBy}.`);
+  const session: PosSession = {
+    id: newId('PS'), terminal, status: 'Open', openedAt: new Date().toISOString(), openedBy: user.name, openedById: user.id, openingFloat,
+  };
+  await insertRecord(c, 'posSessions', session);
+  await audit(c, user, 'Open POS Session', `Opened ${terminal} with float ${TILL_CURRENCIES.map(k => `${k} ${openingFloat[k].toFixed(2)}`).join(', ')}`, 'Sales');
+}
+
+async function closePosSession(c: PoolConnection, user: SessionUser, id: string, body: any) {
+  const session = await readRecord<PosSession>(c, 'posSessions', id);
+  if (!session) throw new HttpError(404, 'That session no longer exists.');
+  if (session.status !== 'Open') throw new HttpError(409, 'This session is already closed.');
+  if (session.openedById !== user.id && !canAccess(user.role, 'sales')) {
+    throw new HttpError(403, `Only ${session.openedBy} or a manager can close this session.`);
+  }
+  const counted = cashAmounts(body?.counted, 'Enter your cash count for every currency (0 if none) before closing.');
+  const settings = { ...DEFAULT_COMPANY, ...(await readRecord<object>(c, 'settings', 'company')) };
+  const rates = Object.fromEntries(currencyRates(settings).map(r => [r.code, r.rate]));
+  const [orderRows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'orders'");
+  const closedBefore = (await posSessions(c)).filter(s => s.status === 'Closed').length;
+  const report = buildZReport(session, orderRows.map(r => JSON.parse(r.data)), {
+    zNumber: `Z-${String(closedBefore + 1).padStart(5, '0')}`, closedAt: new Date().toISOString(), closedBy: user.name,
+    notes: String(body.notes || '').trim().slice(0, 500), counted, rates,
+  });
+  await saveRecord(c, 'posSessions', { ...session, status: 'Closed', report } as PosSession);
+  await audit(c, user, 'Close POS Session', `Closed ${session.terminal}, ${report.zNumber}: net USD ${report.totals.netUSD.toFixed(2)}, cash counted ${report.cash.map(x => `${x.currency} ${x.counted.toFixed(2)} (difference ${x.difference.toFixed(2)})`).join(', ')}`, 'Sales');
+}
+
+// A sale is only accepted while its terminal has a session open
+async function checkSaleSession(c: PoolConnection, order: POSOrder) {
+  const session = order.sessionId ? await readRecord<PosSession>(c, 'posSessions', order.sessionId) : null;
+  const belongsTo = terminalOf({ ...order, terminal: undefined });
+  if (!session || session.status !== 'Open' || session.terminal !== order.terminal || order.terminal !== belongsTo) {
+    throw new HttpError(409, `Open a POS session on ${belongsTo} before selling. The sale was not recorded.`);
+  }
+  if (!order.guestBookingId && order.totalPriceUSD > 0 && !['Cash', 'Card', 'Mobile Pay'].includes(order.paymentMethod || '')) {
+    throw new HttpError(400, 'Choose how the sale was paid.');
+  }
+}
+
+// Cash handed back has to come out of an open drawer, so that it shows on a Z-report
+async function refundSession(c: PoolConnection, order: POSOrder): Promise<string | undefined> {
+  const terminal = terminalOf(order);
+  const open = await openSessionOn(c, terminal);
+  if (!open && order.paymentMethod === 'Cash' && !order.guestBookingId) {
+    throw new HttpError(409, `This was a cash sale. Open a POS session on ${terminal} first, so the refund comes out of its drawer.`);
+  }
+  return open?.id;
+}
+
 // ---- Voids and returns ----
 async function readRecord<T>(c: PoolConnection, collection: Collection, id: string): Promise<T | null> {
   const [rows] = await c.query<RowDataPacket[]>('SELECT data FROM records WHERE collection = ? AND id = ?', [collection, id]);
@@ -165,7 +239,8 @@ async function voidSale(c: PoolConnection, user: SessionUser, id: string, body: 
   await creditRoomCharge(c, order, order.totalPriceUSD, `Void of POS Order ${order.orderNumber}`, true);
   await reverseStayPayments(c, order);
   if (body.restock !== false) await putBackInStock(c, order, order.items.map((i, line) => ({ line, quantity: i.quantity })));
-  await saveRecord(c, 'orders', { ...order, voided: { at: new Date().toISOString(), by: user.name, reason } } as POSOrder);
+  const refundSessionId = await refundSession(c, order);
+  await saveRecord(c, 'orders', { ...order, voided: { at: new Date().toISOString(), by: user.name, reason, refundSessionId } } as POSOrder);
   await audit(c, user, 'Void Sale', `Voided ${order.orderNumber} (USD ${order.totalPriceUSD.toFixed(2)}): ${reason}`, order.department);
 }
 
@@ -180,7 +255,7 @@ async function returnSale(c: PoolConnection, user: SessionUser, id: string, body
   await creditRoomCharge(c, order, value.amountUSD, `Return on POS Order ${order.orderNumber}`, false);
   const restocked = body.restock !== false;
   if (restocked) await putBackInStock(c, order, items);
-  const entry: POSReturn = { id: newId('RET'), at: new Date().toISOString(), by: user.name, reason, items, restocked, ...value };
+  const entry: POSReturn = { id: newId('RET'), at: new Date().toISOString(), by: user.name, reason, items, restocked, ...value, refundSessionId: await refundSession(c, order) };
   await saveRecord(c, 'orders', { ...order, returns: [...(order.returns || []), entry] } as POSOrder);
   const what = items.map(i => `${i.quantity} x ${order.items[i.line].posItem.name}`).join(', ');
   await audit(c, user, 'Return Sale', `Return on ${order.orderNumber}: ${what}, refund ${saleAmounts(order).currency} ${value.amount.toFixed(2)}: ${reason}`, order.department);
@@ -206,6 +281,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
     if (!canAccess(user.role, 'quotations')) throw new HttpError(403, 'Your role cannot change quotations.');
     if (type !== 'delete') checkQuotation(op.data);
   }
+  if (collection === 'posSessions') throw new HttpError(403, 'POS sessions are opened and closed from the Point of Sale.');
   if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted') throw new HttpError(403, 'These records cannot be deleted.');
   if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived')) throw new HttpError(403, 'History records cannot be edited.');
 
@@ -217,7 +293,10 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
     }
     if (collection === 'goodsReceived') doc = await receiveGoods(c, user, doc);
     // A new sale cannot arrive already voided or returned, and records who rang it up
-    if (collection === 'orders') doc = { ...doc, voided: undefined, returns: undefined, soldBy: user.name };
+    if (collection === 'orders') {
+      await checkSaleSession(c, doc);
+      doc = { ...doc, voided: undefined, returns: undefined, soldBy: user.name };
+    }
     if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
     if (collection === 'inventory' && !(Number(doc.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
     try {
@@ -442,6 +521,18 @@ export function createApp(pool: Pool, staticDir: string) {
 
   app.delete('/api/reset-requests/:userId', auth, adminOnly, route(async req => {
     await write(pool, async c => { await c.query('DELETE FROM reset_requests WHERE user_id = ?', [req.params.userId]); });
+  }));
+
+  // ---- POS sessions ----
+  const tillStaff = (req: Request, _res: Response, next: NextFunction) =>
+    next(canAccess((req as Req).user.role, 'pos') ? undefined : new HttpError(403, 'Your role cannot use the Point of Sale.'));
+
+  app.post('/api/pos-sessions', auth, tillStaff, route(async req => {
+    await write(pool, c => openPosSession(c, req.user, req.body));
+  }));
+
+  app.post('/api/pos-sessions/:id/close', auth, tillStaff, route(async req => {
+    await write(pool, c => closePosSession(c, req.user, req.params.id, req.body));
   }));
 
   // ---- Voids and returns (management) ----

@@ -32,6 +32,10 @@ import { POSItem, POSOrder, CurrencyType, GuestBooking, OperationalRole, StaffSc
 import { uid } from '../utils';
 import CompanyDetails from './CompanyDetails';
 import { LOGO_BW } from '../logo';
+import { PosSession } from '../types';
+import { SessionBar, SessionOpenForm } from './PosSessionPanel';
+import { terminalOf } from '../sales';
+import { ZReportModal } from './ZReportView';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
 import { cents, formatMoney, lineAmount, saleOf, ticketTotal, TILL_CURRENCIES } from '../saleMoney';
@@ -58,6 +62,11 @@ interface POSProps {
   onUpdateBookingStatus: (id: string, status: 'Confirmed' | 'Pending' | 'Completed' | 'Cancelled') => void;
   onAddMessage: (msg: string) => void;
   onPayBookingAccommodation?: (bookingId: string, amount: number, paymentMethod: string, currency: string) => void;
+  sessions: PosSession[];
+  userId: string;
+  canCloseAny: boolean; // managers may close a session someone else opened
+  onOpenSession: (terminal: string, openingFloat: Record<string, number>) => Promise<void>;
+  onCloseSession: (id: string, counted: Record<string, number>, notes: string) => Promise<void>;
 }
 
 // Entrance tickets live in the shared menu (department 'Entrance') so they can be edited like any item
@@ -105,12 +114,29 @@ export default function POS({ company,
   onUpdateBookingDetails,
   onUpdateBookingStatus,
   onAddMessage,
-  onPayBookingAccommodation
+  onPayBookingAccommodation,
+  sessions,
+  userId,
+  canCloseAny,
+  onOpenSession,
+  onCloseSession
 }: POSProps) {
   const [viewMode, setViewMode] = useViewMode('crescent_view_pos');
   // Department Tab Filter (Extended to include Accommodation POS terminal)
   const [selectedDept, setSelectedDept] = useState<'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Accommodation' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island'>('Restaurant');
   
+  // A terminal can only be used while it has a session open
+  const terminalName = (dept: string) => dept === 'Accommodation' ? 'Suite Room Rate' : terminalOf({ department: dept, items: [] } as unknown as POSOrder);
+  const openOn = (dept: string) => sessions.find(s => s.status === 'Open' && s.terminal === terminalName(dept));
+  const terminal = terminalName(selectedDept);
+  const session = openOn(selectedDept);
+  const [closedSessionId, setClosedSessionId] = useState('');
+  const closedSession = sessions.find(s => s.id === closedSessionId && s.report);
+  const sessionBadge = (dept: string) => (
+    <span className={`text-[11px] px-1 py-0.5 rounded-lg font-bold ${openOn(dept) ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{openOn(dept) ? 'OPEN' : 'CLOSED'}</span>
+  );
+  const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Card' | 'Mobile Pay'>('Cash');
+
   // Till currency, cash tendered and customer, shared by the cart and the entrance gate
   const tillRates = currencyRates(company).filter(r => TILL_CURRENCIES.includes(r.code));
   const [tillCurrency, setTillCurrency] = useState<CurrencyType>('USD');
@@ -119,12 +145,15 @@ export default function POS({ company,
   const [tendered, setTendered] = useState('');
   const [customerName, setCustomerName] = useState('');
   const changeCurrency = (code: CurrencyType) => { setTillCurrency(code); setTendered(''); }; // an amount typed in one currency means nothing in another
-  const resetTill = () => { setTillCurrency('USD'); setTendered(''); setCustomerName(''); };
+  const resetTill = () => { setTillCurrency('USD'); setTendered(''); setCustomerName(''); setPaymentMethod('Cash'); };
   const isShort = (total: number) => tendered !== '' && !(Number(tendered) >= total);
-  const paymentFields = (total: number, takesCash: boolean) => ({
+  const paymentFields = (total: number, method: 'Cash' | 'Card' | 'Mobile Pay' | undefined) => ({
+    terminal,
+    sessionId: session?.id,
     currency: till.code,
     exchangeRate: till.rate,
-    ...(takesCash && tendered !== '' ? { paymentMethod: 'Cash' as const, amountTendered: cents(Number(tendered)), changeDue: cents(Number(tendered) - total) } : {}),
+    paymentMethod: method,
+    ...(method === 'Cash' && tendered !== '' ? { amountTendered: cents(Number(tendered)), changeDue: cents(Number(tendered) - total) } : {}),
   });
 
   // Entrance terminal state
@@ -162,8 +191,7 @@ export default function POS({ company,
       status: 'Completed',
       tableOrRoom: 'Entrance Gate',
       customerName: customerName.trim() || undefined,
-      ...paymentFields(due, takesCash),
-      paymentMethod: entranceTotal > 0 ? entrancePayment : undefined,
+      ...paymentFields(due, entranceTotal > 0 ? entrancePayment : undefined),
       totalPriceUSD: entranceTotal,
       vatRate: effectiveVatRate(company),
       waiterId: effectiveWaiter,
@@ -392,7 +420,7 @@ export default function POS({ company,
   const handleCheckout = () => {
     if (cart.length === 0) return;
     const due = ticketTotal(cart, till.rate);
-    if (!chargeToRoom && isShort(due)) { setOrderError('The amount tendered is less than the total.'); return; }
+    if (!chargeToRoom && paymentMethod === 'Cash' && isShort(due)) { setOrderError('The amount tendered is less than the total.'); return; }
 
     const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
     const tableIdentifier = chargeToRoom && selectedBookingId 
@@ -416,7 +444,7 @@ export default function POS({ company,
         const bookMatch = bookings.find(b => b.id === bookingId);
         const amountPaid = itm.posItem.priceUSD * itm.quantity;
         if (bookMatch && onPayBookingAccommodation) {
-          onPayBookingAccommodation(bookingId, amountPaid, 'Card', till.code);
+          onPayBookingAccommodation(bookingId, amountPaid, chargeToRoom ? 'Card' : paymentMethod, till.code);
           accumPaidList.push({
             bookingId,
             guestName: bookMatch.guestName,
@@ -437,7 +465,7 @@ export default function POS({ company,
       customerName: customerName.trim()
         || (chargeToRoom ? bookings.find(b => b.id === selectedBookingId)?.guestName : accumPaidList.map(a => a.guestName).join(', '))
         || undefined,
-      ...paymentFields(due, !chargeToRoom),
+      ...paymentFields(due, chargeToRoom ? undefined : paymentMethod),
       totalPriceUSD: cartSubtotalUSD,
       vatRate: effectiveVatRate(company),
       guestBookingId: chargeToRoom ? selectedBookingId : undefined,
@@ -514,7 +542,7 @@ export default function POS({ company,
               <ChefHat className="h-3.5 w-3.5 text-amber-550" /> Dining Room
             </span>
           </div>
-          <span className="text-[11px] px-1 py-0.5 bg-slate-100 rounded-lg text-slate-600 font-bold">ONLINE</span>
+          {sessionBadge('Restaurant')}
         </button>
 
         <button
@@ -531,7 +559,7 @@ export default function POS({ company,
               <Coffee className="h-3.5 w-3.5 text-amber-500" /> Espresso Bar
             </span>
           </div>
-          <span className="text-[11px] px-1 py-0.5 bg-slate-100 rounded-lg text-slate-600 font-bold">ONLINE</span>
+          {sessionBadge('Cafe')}
         </button>
 
         <button
@@ -548,7 +576,7 @@ export default function POS({ company,
               <Beef className="h-3.5 w-3.5 text-red-500" /> The Butchery
             </span>
           </div>
-          <span className="text-[11px] px-1 py-0.5 bg-slate-100 rounded-lg text-slate-600 font-bold">ONLINE</span>
+          {sessionBadge('Butchery')}
         </button>
 
         <button
@@ -565,7 +593,7 @@ export default function POS({ company,
               <Award className="h-3.5 w-3.5 text-orange-500" /> Conferences
             </span>
           </div>
-          <span className="text-[11px] px-1 py-0.5 bg-slate-100 rounded-lg text-slate-600 font-bold">ONLINE</span>
+          {sessionBadge('Conferencing')}
         </button>
 
         <button
@@ -582,7 +610,7 @@ export default function POS({ company,
               <Building2 className="h-3.5 w-3.5 text-orange-400" /> Suite Room Rate
             </span>
           </div>
-          <span className="text-[11px] px-1 py-0.5 bg-slate-100 rounded-lg text-slate-600 font-bold">POS DESK</span>
+          {sessionBadge('Accommodation')}
         </button>
         <button
           onClick={() => { setSelectedDept('Entrance'); clearCart(); }}
@@ -598,7 +626,7 @@ export default function POS({ company,
               <Ticket className="h-3.5 w-3.5 text-emerald-500" /> Entrance Gate
             </span>
           </div>
-          <span className="text-[11px] px-1 py-0.5 bg-slate-100 rounded-lg text-slate-600 font-bold">ONLINE</span>
+          {sessionBadge('Entrance')}
         </button>
 
         {([
@@ -621,12 +649,22 @@ export default function POS({ company,
                 {t.icon} {t.label}
               </span>
             </div>
-            <span className="text-[11px] px-1 py-0.5 bg-slate-100 rounded-lg text-slate-600 font-bold">ONLINE</span>
+            {sessionBadge(t.dept)}
           </button>
         ))}
       </div>
 
-      {selectedDept === 'Entrance' ? (
+      {session && (
+        <div key={session.id}>
+          <SessionBar session={session} canClose={canCloseAny || session.openedById === userId}
+            onClose={async (counted, notes) => { await onCloseSession(session.id, counted, notes); clearCart(); setEntranceCounts({}); setClosedSessionId(session.id); }} />
+        </div>
+      )}
+      {closedSession && <ZReportModal session={closedSession} company={company} onClose={() => setClosedSessionId('')} />}
+
+      {!session ? (
+        <div key={terminal}><SessionOpenForm terminal={terminal} onOpen={openingFloat => onOpenSession(terminal, openingFloat)} /></div>
+      ) : selectedDept === 'Entrance' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           <div className="lg:col-span-7 space-y-2">
             <div className="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-205">
@@ -1396,6 +1434,17 @@ export default function POS({ company,
               </div>
 
               {!chargeToRoom && (
+                <label className="flex items-center justify-between gap-3 text-xs font-bold text-slate-700">
+                  Payment
+                  <select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value as 'Cash' | 'Card' | 'Mobile Pay'); setTendered(''); setOrderError(''); }} className="w-48 text-xs p-1.5 rounded-lg border border-slate-300 bg-white cursor-pointer">
+                    <option value="Cash">Cash</option>
+                    <option value="Card">Card</option>
+                    <option value="Mobile Pay">Mobile Pay</option>
+                  </select>
+                </label>
+              )}
+
+              {!chargeToRoom && paymentMethod === 'Cash' && (
                 <TenderPanel total={cartTotal} currency={till.code} value={tendered} onChange={v => { setTendered(v); setOrderError(''); }} />
               )}
 

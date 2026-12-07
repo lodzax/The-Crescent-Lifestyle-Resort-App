@@ -14,7 +14,8 @@ const TERMINAL_OF: Record<string, string> = {
 export const isStayPayment = (item: { posItem: { id: string } }) => item.posItem.id.startsWith('ACC-');
 
 export const terminalOf = (order: POSOrder) =>
-  order.items.length > 0 && order.items.every(isStayPayment) ? 'Suite Room Rate' : TERMINAL_OF[order.department] || order.department;
+  order.terminal ? order.terminal
+  : order.items.length > 0 && order.items.every(isStayPayment) ? 'Suite Room Rate' : TERMINAL_OF[order.department] || order.department;
 
 export const returnedQuantity = (order: POSOrder, line: number) =>
   (order.returns || []).reduce((sum, r) => sum + r.items.filter(i => i.line === line).reduce((s, i) => s + i.quantity, 0), 0);

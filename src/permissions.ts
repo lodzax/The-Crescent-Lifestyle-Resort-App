@@ -18,6 +18,7 @@ export const PAGES: PageAccess[] = [
   { id: 'pos', label: 'Point of Sale', group: 'Operations', roles: ['Admin', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'General Manager', 'Receptionist', 'Finance'] },
   { id: 'sales', label: 'Sales', group: 'Operations', roles: ['Admin', 'General Manager'] },
   { id: 'transactions', label: 'Transactions', group: 'Operations', roles: ['Admin', 'General Manager'] },
+  { id: 'zreports', label: 'Z-Reports', group: 'Operations', roles: ['Admin', 'General Manager', 'Finance'] },
   { id: 'kitchen', label: 'Kitchen', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen'] },
   { id: 'inventory', label: 'Inventory', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
   { id: 'receiving', label: 'Goods Receiving', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
