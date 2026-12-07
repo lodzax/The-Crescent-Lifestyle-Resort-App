@@ -16,7 +16,11 @@ A new install has the menu and stock list with **all quantities at zero**, and n
 Enter stock counts under Inventory, add staff to the roster and create accounts under User Management.
 
 ## Clients
-Open `http://SERVER-NAME:8080` in a browser, or run `CrescentClientSetup-1.0.0.exe` to put a shortcut on the desktop.
+Open `http://SERVER-NAME:8080` in a browser, or install a shortcut:
+
+- **Windows:** run `CrescentClientSetup-1.0.0.exe`.
+- **Linux:** run `bash CrescentClientSetup-1.0.0.sh` and enter the server when asked (or pass
+  `--server 192.168.1.10 --port 8080`). Use `sudo` to install for every user. `--uninstall` removes it.
 
 ## Data, backups and upgrades
 - Everything is under `C:\ProgramData\CrescentLifestyle` (database, settings, logs, backups).
