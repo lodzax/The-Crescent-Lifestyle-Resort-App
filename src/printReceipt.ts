@@ -4,6 +4,7 @@ export const RECEIPT_CSS = `
 .rcpt { width: 72mm; box-sizing: border-box; margin: 0 auto; padding: 2mm 1mm; background: #fff; color: #000;
   font: 12px/1.35 Arial, Helvetica, sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .rcpt p { margin: 0; }
+.rcpt .logo { display: block; width: 52mm; height: 28.4mm; margin: 0 auto 1.5mm; }
 .rcpt .center { text-align: center; }
 .rcpt .name { font-size: 18px; font-weight: 700; line-height: 1.2; text-transform: uppercase; }
 .rcpt .title { font-size: 13px; font-weight: 700; letter-spacing: .06em; }
@@ -29,7 +30,7 @@ ${RECEIPT_CSS}</style></head><body>${receiptHtml}</body></html>`;
 }
 
 // Prints only the receipt, not the screen around it
-export function printReceipt(receipt: HTMLElement) {
+export async function printReceipt(receipt: HTMLElement) {
   document.getElementById(FRAME_ID)?.remove();
   const frame = document.createElement('iframe');
   frame.id = FRAME_ID;
@@ -43,6 +44,7 @@ export function printReceipt(receipt: HTMLElement) {
   const printed = doc.querySelector<HTMLElement>('.rcpt')!;
   // A page shorter than it is wide would be treated as landscape, so never go below 81mm
   write(Math.max(81, Math.ceil(printed.offsetHeight / PX_PER_MM) + 4));
+  await Promise.all(Array.from(doc.images, image => image.decode().catch(() => undefined))); // or the logo can print blank
   frame.contentWindow!.focus();
   frame.contentWindow!.print();
 }

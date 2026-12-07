@@ -5,7 +5,7 @@ import { uid } from './utils';
 // Keeps the browser in step with the server database.
 // Local changes are sent as one atomic batch per user action; other computers' changes arrive by polling.
 
-export type Collection = 'bookings' | 'inventory' | 'posItems' | 'posDeleted' | 'orders' | 'staff' | 'invoices' | 'notifications' | 'audits' | 'settings' | 'goodsReceived';
+export type Collection = 'bookings' | 'inventory' | 'posItems' | 'posDeleted' | 'orders' | 'staff' | 'invoices' | 'notifications' | 'audits' | 'settings' | 'goodsReceived' | 'quotations';
 
 export interface Snapshot {
   rev: string;
@@ -26,7 +26,7 @@ interface Handlers {
 }
 
 const DELETABLE: Collection[] = ['posItems', 'posDeleted'];
-const NEWEST_FIRST: Collection[] = ['bookings', 'inventory', 'orders', 'staff', 'invoices', 'notifications', 'audits', 'goodsReceived'];
+const NEWEST_FIRST: Collection[] = ['bookings', 'inventory', 'orders', 'staff', 'invoices', 'notifications', 'audits', 'goodsReceived', 'quotations'];
 
 export function createSync(handlers: Handlers) {
   let known = new Map<string, any>(); // "collection/id" -> record as the server (or our queued change) has it

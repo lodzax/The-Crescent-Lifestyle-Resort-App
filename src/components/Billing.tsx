@@ -27,6 +27,7 @@ import * as XLSX from 'xlsx';
 import { buildInvoicePdf, buildInvoiceWorkbook } from '../invoiceExport';
 import CompanyDetails from './CompanyDetails';
 import TenderPanel from './TenderPanel';
+import { LOGO_BW } from '../logo';
 import { cents, TILL_CURRENCIES } from '../saleMoney';
 import { CompanySettings } from '../company';
 
@@ -514,6 +515,7 @@ export default function Billing({
             
             {/* Issuer, as printed on the tax invoice */}
             <div className="pb-2 border-b border-slate-100">
+              <img src={LOGO_BW} alt="The Crescent Lifestyle logo" className="w-44 mb-2" />
               <strong className="text-sm text-slate-900 block">{company.name}</strong>
               <CompanyDetails company={company} className="text-[11px] text-slate-500 leading-snug break-words" />
             </div>

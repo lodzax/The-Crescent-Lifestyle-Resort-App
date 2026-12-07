@@ -5,9 +5,12 @@ import { CompanySettings, companyLines } from './company';
 import { BillingInvoice } from './types';
 import { currencyRates } from './data';
 import { invoiceAmounts, invoiceCurrency } from './invoiceMoney';
+import { LOGO_ASPECT, LOGO_BW } from './logo';
 
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+const LOGO_WIDTH = 55; // mm
 
 // One A4 tax invoice per invoice
 export function buildInvoicePdf(invoices: BillingInvoice[], company: CompanySettings): jsPDF {
@@ -29,15 +32,16 @@ export function buildInvoicePdf(invoices: BillingInvoice[], company: CompanySett
     const rule = () => { doc.setDrawColor(180); doc.line(left, y, right, y); };
     const room = (needed: number) => { if (y + needed > bottom) { doc.addPage(); y = 18; } };
 
-    line(company.name, left, { size: 16, bold: true });
     line('TAX INVOICE', right, { size: 16, bold: true, align: 'right' });
-    y += 6;
-    const top = y;
+    doc.addImage(LOGO_BW, 'PNG', left, 10, LOGO_WIDTH, LOGO_WIDTH * LOGO_ASPECT, 'logo', 'FAST');
+    y = 10 + LOGO_WIDTH * LOGO_ASPECT + 6;
+    line(company.name, left, { size: 11, bold: true });
+    y += 5;
     for (const text of companyLines(company)) {
       for (const part of doc.setFontSize(9).splitTextToSize(text, 105) as string[]) { line(part, left, { size: 9 }); y += 4.5; }
     }
     const afterCompany = y;
-    y = top;
+    y = 25;
     for (const text of [`Invoice No: ${inv.invoiceNumber}`, `Date: ${day(inv.timestamp)}`, `Status: ${inv.paymentStatus}`]) {
       line(text, right, { size: 9, align: 'right' });
       y += 4.5;

@@ -25,6 +25,7 @@ import { GuestBooking, POSOrder, BillingInvoice, CurrencyType, OperationalRole, 
 import { currencyRates } from '../data';
 import { effectiveVatRate, vatIncluded } from '../vat';
 import CompanyDetails from './CompanyDetails';
+import { LOGO_BW } from '../logo';
 import { CompanySettings } from '../company';
 
 interface GuestLedgerProps {
@@ -708,10 +709,8 @@ export default function GuestLedger({ company,
             {/* Header section with brand and meta details */}
             <div className="flex justify-between items-start border-b pb-4">
               <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Building2 className="h-5 w-5 text-blue-600" />
-                  <span className="text-md font-bold text-slate-900 leading-none">{company.name}</span>
-                </div>
+                <img src={LOGO_BW} alt="The Crescent Lifestyle logo" className="w-44" />
+                <span className="text-md font-bold text-slate-900 leading-none block">{company.name}</span>
                 <CompanyDetails company={company} className="text-xs text-slate-500 leading-tight break-words" />
               </div>
 

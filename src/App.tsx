@@ -33,7 +33,7 @@ import { motion, AnimatePresence } from 'motion/react';
 // Import Types
 import { 
   GuestBooking, 
-  InventoryItem, CurrencyType, GoodsReceipt, 
+  InventoryItem, CurrencyType, GoodsReceipt, Quotation, 
   POSItem, 
   POSOrder, 
   StaffSchedule, 
@@ -67,6 +67,7 @@ import Kitchen from './components/Kitchen';
 import CompanySettingsPage from './components/CompanySettingsPage';
 import { CompanySettings, DEFAULT_COMPANY } from './company';
 import GoodsReceiving from './components/GoodsReceiving';
+import Quotations from './components/Quotations';
 import { billedIn } from './invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from './vat';
 
@@ -75,13 +76,13 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', billing: 'Billing', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', billing: 'Billing', quotations: 'Quotations', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
 const COLLECTION_FOR: Record<string, Collection> = {
   crescent_bookings: 'bookings', crescent_inventory: 'inventory', crescent_pos_items: 'posItems', crescent_orders: 'orders',
-  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings',
+  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations',
 };
 const POLL_MS = 3000;
 const TIMEOUT_NOTICE = 'You were signed out because of inactivity. Please sign in again.';
@@ -110,6 +111,7 @@ export default function App() {
   const [deletedDefaultIds, setDeletedDefaultIds] = useState<string[]>([]);
   const [staff, setStaff] = useState<StaffSchedule[]>([]);
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
+  const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
   // Daily revenue trend derived from real orders, bookings and paid invoices
   const revenueTrend = useMemo(() => computeRevenueTrend(orders, bookings, invoices), [orders, bookings, invoices]);
@@ -140,6 +142,7 @@ export default function App() {
     setAudits(c.audits);
     setCompany({ ...DEFAULT_COMPANY, ...c.settings[0] });
     setGoodsReceipts(c.goodsReceived);
+    setQuotations(c.quotations);
     setUsers(s.users);
     setResetRequests(s.resetRequests);
     setSessionUserId(s.me);
@@ -284,6 +287,15 @@ export default function App() {
     syncRef.current?.add('goodsReceived', receipt);
     appendAuditRecord('Receive Goods', 'Inventory', `${receipt.grnNumber} from ${receipt.supplier}: ${receipt.items.map(i => `${i.quantity} ${i.unit} ${i.name}`).join(', ')}`);
     appendLog(`Goods received from ${receipt.supplier} (${receipt.grnNumber}).`);
+  };
+
+  const handleSaveQuotation = (quote: Quotation) => {
+    const existing = quotations.find(q => q.id === quote.id);
+    const updated = existing ? quotations.map(q => q.id === quote.id ? quote : q) : [quote, ...quotations];
+    setQuotations(updated);
+    persistState('crescent_quotations', updated);
+    const action = !existing ? 'Create Quotation' : existing.status !== quote.status ? 'Quotation Status' : 'Update Quotation';
+    appendAuditRecord(action, 'Finance', `${quote.quoteNumber || 'New quotation'} for ${quote.customerName}: USD ${quote.totalUSD.toFixed(2)}, ${quote.status}`);
   };
 
   // Custom POS menu items
@@ -1083,6 +1095,10 @@ export default function App() {
 
                 {activeTab === 'receiving' && (
                   <GoodsReceiving inventory={inventory} receipts={goodsReceipts} onReceive={handleReceiveGoods} />
+                )}
+
+                {activeTab === 'quotations' && (
+                  <Quotations quotations={quotations} menu={posItems} company={company} onSave={handleSaveQuotation} />
                 )}
 
                 {activeTab === 'scheduling' && (

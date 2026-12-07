@@ -31,6 +31,7 @@ import ViewToggle, { useViewMode } from './ViewToggle';
 import { POSItem, POSOrder, CurrencyType, GuestBooking, OperationalRole, StaffSchedule, InventoryItem } from '../types';
 import { uid } from '../utils';
 import CompanyDetails from './CompanyDetails';
+import { LOGO_BW } from '../logo';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
 import { cents, formatMoney, lineAmount, saleOf, ticketTotal, TILL_CURRENCIES } from '../saleMoney';
@@ -1512,6 +1513,7 @@ export default function POS({ company,
                   <span className="text-xs font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-lg">
                     Tax Invoice Document
                   </span>
+                  <img src={LOGO_BW} alt="The Crescent Lifestyle logo" className="w-44 block" />
                   <h2 className="text-[17px] font-serif font-bold text-slate-900">{company.name}</h2>
                   <CompanyDetails company={company} className="text-[11px] leading-relaxed text-slate-500" />
                 </div>

@@ -1,5 +1,6 @@
 import React from 'react';
-import { CompanySettings, companyLines } from '../company';
+import { CompanySettings, DEFAULT_COMPANY, companyLines } from '../company';
+import { LOGO_BW } from '../logo';
 import { POSOrder } from '../types';
 import { vatIncluded } from '../vat';
 import { formatMoney, lineAmount, saleOf, ticketTotal } from '../saleMoney';
@@ -37,7 +38,9 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
       <style>{RECEIPT_CSS}</style>
       <div className="rcpt" ref={ref}>
         <div className="center">
-          <p className="name">{company.name}</p>
+          <img className="logo" src={LOGO_BW} alt={DEFAULT_COMPANY.name} />
+          {/* The logo already spells out the default name */}
+          {company.name.trim().toLowerCase() !== DEFAULT_COMPANY.name.toLowerCase() && <p className="name">{company.name}</p>}
           {companyLines(company).flatMap(line => line.split(' | ')).map((line, i) => <p key={i} className="small">{line}</p>)}
         </div>
         <div className="rule" />

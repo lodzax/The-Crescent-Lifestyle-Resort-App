@@ -122,6 +122,26 @@ export interface StaffSchedule {
   syncStatus: 'Synced' | 'PendingOffline';
 }
 
+export type QuotationStatus = 'Draft' | 'Sent' | 'Accepted' | 'Declined';
+
+export interface Quotation {
+  id: string;
+  quoteNumber: string; // assigned by the server
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  items: { description: string; quantity: number; unitPriceUSD: number }[];
+  currencySelected: CurrencyType;
+  exchangeRate: number; // fixed when the quotation is saved
+  vatRate: number; // VAT contained in the prices; 0 while prices exclude VAT
+  totalUSD: number;
+  validUntil: string; // yyyy-mm-dd
+  notes: string;
+  status: QuotationStatus;
+  createdBy: string; // set by the server
+  timestamp: string;
+}
+
 export interface BillingInvoice {
   amountTendered?: number; // cash handed over, in currencySelected
   changeDue?: number; // in currencySelected

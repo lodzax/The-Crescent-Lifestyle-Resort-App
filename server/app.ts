@@ -71,6 +71,23 @@ async function receiveGoods(c: PoolConnection, user: SessionUser, doc: any) {
   return { ...doc, items, totalCostUSD, receivedBy: user.name, timestamp: new Date().toISOString() };
 }
 
+const isText = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
+
+function checkQuotation(q: any) {
+  const valid = isText(q.customerName, 120) && q.customerName.trim() && isText(q.customerEmail, 190) && isText(q.customerPhone, 60) && isText(q.notes, 1000) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(q.validUntil) && ['Draft', 'Sent', 'Accepted', 'Declined'].includes(q.status) &&
+    q.exchangeRate > 0 && q.vatRate >= 0 && q.totalUSD >= 0 &&
+    Array.isArray(q.items) && q.items.length > 0 && q.items.length <= 200 &&
+    q.items.every((i: any) => i && isText(i.description, 300) && i.description.trim() && i.quantity > 0 && i.unitPriceUSD >= 0);
+  if (!valid) throw new HttpError(400, 'Check the quotation details.');
+}
+
+// Numbered here, where writes run one at a time, so two computers never issue the same number
+async function nextQuoteNumber(c: PoolConnection): Promise<string> {
+  const [[row]] = await c.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM records WHERE collection = 'quotations'");
+  return `QUO-CRES-${new Date().getFullYear()}-${String(Number(row.n) + 1).padStart(4, '0')}`;
+}
+
 // Applies one browser change inside the batch transaction, enforcing the rules the UI also follows
 async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<void> {
   const { type, collection, id } = op;
@@ -87,6 +104,10 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
     if (!valid) throw new HttpError(400, 'Check the company details and rates.');
   }
   if (collection === 'staff' && !canAccess(user.role, 'scheduling')) throw new HttpError(403, 'Your role cannot change the staff roster.');
+  if (collection === 'quotations') {
+    if (!canAccess(user.role, 'quotations')) throw new HttpError(403, 'Your role cannot change quotations.');
+    if (type !== 'delete') checkQuotation(op.data);
+  }
   if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted') throw new HttpError(403, 'These records cannot be deleted.');
   if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived')) throw new HttpError(403, 'History records cannot be edited.');
 
@@ -97,6 +118,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
       doc = { ...doc, timestamp: new Date().toISOString(), userId: user.id, userName: user.name, userRole: user.role };
     }
     if (collection === 'goodsReceived') doc = await receiveGoods(c, user, doc);
+    if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
     if (collection === 'inventory' && !(Number(doc.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
     try {
       await insertRecord(c, collection, doc);
@@ -137,6 +159,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
     }
     next = { ...next, statusUpdatedAt: new Date().toISOString(), statusUpdatedBy: user.name };
   }
+  if (collection === 'quotations') next = { ...next, quoteNumber: current.quoteNumber, createdBy: current.createdBy, timestamp: current.timestamp };
   if (collection === 'inventory' && !(Number(next.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
 
   await c.query('UPDATE records SET data = ?, version = version + 1 WHERE collection = ? AND id = ?', [JSON.stringify(next), collection, id]);
