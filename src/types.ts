@@ -88,6 +88,17 @@ export interface POSOrderItem {
 // 'Served' is kept for older records.
 export type OrderStatus = 'Pending' | 'Processing' | 'Ready for Collection' | 'Paused' | 'Served' | 'Completed';
 
+export interface POSReturn {
+  id: string;
+  at: string;
+  by: string;
+  reason: string;
+  items: { line: number; quantity: number }[]; // line is the position on the original sale
+  amountUSD: number;
+  amount: number; // refunded, in the currency of the sale
+  restocked: boolean;
+}
+
 export interface POSOrder {
   customerName?: string;
   currency?: CurrencyType; // currency the customer was served in; totalPriceUSD stays the book value
@@ -95,6 +106,10 @@ export interface POSOrder {
   amountTendered?: number; // in `currency`
   changeDue?: number; // in `currency`
   vatRate?: number; // VAT percent in force when sold
+  paymentMethod?: 'Cash' | 'Card' | 'Mobile Pay'; // when the till knows how it was paid
+  soldBy?: string; // signed-in user who rang up the sale, set by the server
+  voided?: { at: string; by: string; reason: string };
+  returns?: POSReturn[];
   id: string;
   orderNumber: string;
   department: 'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island';

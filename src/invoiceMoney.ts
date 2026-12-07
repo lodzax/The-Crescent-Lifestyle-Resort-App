@@ -41,4 +41,4 @@ export function billedIn(invoice: BillingInvoice, currency: CurrencyType, rates:
 const SYMBOLS: Record<CurrencyType, string> = { USD: '$', EUR: '€', GBP: '£', KES: 'KSh ', ZAR: 'R', BWP: 'P' };
 
 export const formatAmount = (amount: number, currency: CurrencyType) =>
-  `${SYMBOLS[currency]}${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  `${amount < 0 ? '-' : ''}${SYMBOLS[currency]}${Math.abs(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

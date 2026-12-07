@@ -1,0 +1,102 @@
+import { POSOrder } from './types';
+import { cents, lineAmount, saleOf, ticketTotal } from './saleMoney';
+
+// Voids and returns for POS sales, shared by the screens and the server.
+// A void cancels a whole sale; a return takes back some of its items. The original sale is always kept.
+
+export const TERMINALS = ['Dining Room', 'Espresso Bar', 'The Butchery', 'Conferences', 'Suite Room Rate', 'Entrance Gate', 'Pool', 'Boma', 'Mini Island'];
+
+const TERMINAL_OF: Record<string, string> = {
+  Restaurant: 'Dining Room', Cafe: 'Espresso Bar', Butchery: 'The Butchery', Conferencing: 'Conferences',
+  Entrance: 'Entrance Gate', Pool: 'Pool', Boma: 'Boma', 'Mini Island': 'Mini Island',
+};
+
+export const isStayPayment = (item: { posItem: { id: string } }) => item.posItem.id.startsWith('ACC-');
+
+export const terminalOf = (order: POSOrder) =>
+  order.items.length > 0 && order.items.every(isStayPayment) ? 'Suite Room Rate' : TERMINAL_OF[order.department] || order.department;
+
+export const returnedQuantity = (order: POSOrder, line: number) =>
+  (order.returns || []).reduce((sum, r) => sum + r.items.filter(i => i.line === line).reduce((s, i) => s + i.quantity, 0), 0);
+
+export const returnableQuantity = (order: POSOrder, line: number) =>
+  order.voided || isStayPayment(order.items[line]) ? 0 : order.items[line].quantity - returnedQuantity(order, line);
+
+export type SaleState = 'Completed' | 'Voided' | 'Part returned' | 'Returned';
+
+export function saleState(order: POSOrder): SaleState {
+  if (order.voided) return 'Voided';
+  if (!order.returns?.length) return 'Completed';
+  return order.items.every((item, i) => returnedQuantity(order, i) >= item.quantity) ? 'Returned' : 'Part returned';
+}
+
+// Amounts of one sale, in US dollars and in the currency it was made in
+export function saleAmounts(order: POSOrder) {
+  const { currency, rate } = saleOf(order);
+  const gross = ticketTotal(order.items, rate);
+  const returned = cents((order.returns || []).reduce((s, r) => s + r.amount, 0));
+  const returnedUSD = cents((order.returns || []).reduce((s, r) => s + r.amountUSD, 0));
+  return {
+    currency, gross, returned, returnedUSD,
+    net: order.voided ? 0 : cents(gross - returned),
+    netUSD: order.voided ? 0 : cents(order.totalPriceUSD - returnedUSD),
+  };
+}
+
+export const returnValue = (order: POSOrder, items: { line: number; quantity: number }[]) => ({
+  amountUSD: cents(items.reduce((s, i) => s + cents(order.items[i.line].posItem.priceUSD * i.quantity), 0)),
+  amount: cents(items.reduce((s, i) => s + lineAmount(order.items[i.line].posItem.priceUSD, i.quantity, saleOf(order).rate), 0)),
+});
+
+// What is left of each sale. Reports, folios, stock usage and the kitchen work from this,
+// so voided and returned items are not counted.
+export function netOrders(orders: POSOrder[]): POSOrder[] {
+  return orders.flatMap(order => {
+    if (order.voided) return [];
+    if (!order.returns?.length) return [order];
+    const items = order.items
+      .map((item, i) => ({ ...item, quantity: item.quantity - returnedQuantity(order, i) }))
+      .filter(item => item.quantity > 0);
+    return items.length ? [{ ...order, items, totalPriceUSD: saleAmounts(order).netUSD }] : [];
+  });
+}
+
+export type TransactionType = 'Sale' | 'Room charge' | 'Void' | 'Return';
+
+export interface Transaction {
+  id: string;
+  type: TransactionType;
+  timestamp: string;
+  order: POSOrder;
+  terminal: string;
+  by: string; // who rang it up, voided it or took the return
+  currency: string;
+  amount: number; // in `currency`; negative when it reverses a sale
+  amountUSD: number;
+  reason: string;
+}
+
+// Every movement through the tills, newest first
+export function transactionsOf(orders: POSOrder[]): Transaction[] {
+  return orders.flatMap(order => {
+    const { currency, gross } = saleAmounts(order);
+    const base = { order, terminal: terminalOf(order), currency };
+    const list: Transaction[] = [{
+      ...base, id: order.id, type: order.guestBookingId ? 'Room charge' : 'Sale', timestamp: order.timestamp,
+      by: order.soldBy || '', amount: gross, amountUSD: order.totalPriceUSD, reason: '',
+    }];
+    for (const r of order.returns || []) {
+      list.push({ ...base, id: r.id, type: 'Return', timestamp: r.at, by: r.by, amount: -r.amount, amountUSD: -r.amountUSD, reason: r.reason });
+    }
+    if (order.voided) {
+      list.push({ ...base, id: `${order.id}-VOID`, type: 'Void', timestamp: order.voided.at, by: order.voided.by, amount: -gross, amountUSD: -order.totalPriceUSD, reason: order.voided.reason });
+    }
+    return list;
+  }).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+}
+
+// The calendar day on this computer, for date filters
+export const localDay = (iso: string) => {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};

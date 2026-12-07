@@ -124,7 +124,7 @@ export default function POS({ company,
   const paymentFields = (total: number, takesCash: boolean) => ({
     currency: till.code,
     exchangeRate: till.rate,
-    ...(takesCash && tendered !== '' ? { amountTendered: cents(Number(tendered)), changeDue: cents(Number(tendered) - total) } : {}),
+    ...(takesCash && tendered !== '' ? { paymentMethod: 'Cash' as const, amountTendered: cents(Number(tendered)), changeDue: cents(Number(tendered) - total) } : {}),
   });
 
   // Entrance terminal state
@@ -163,6 +163,7 @@ export default function POS({ company,
       tableOrRoom: 'Entrance Gate',
       customerName: customerName.trim() || undefined,
       ...paymentFields(due, takesCash),
+      paymentMethod: entranceTotal > 0 ? entrancePayment : undefined,
       totalPriceUSD: entranceTotal,
       vatRate: effectiveVatRate(company),
       waiterId: effectiveWaiter,

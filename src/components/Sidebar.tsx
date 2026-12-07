@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChefHat, Calendar, ShoppingBag, Package, Users, Receipt, BarChart3, Fingerprint, LayoutDashboard, UserCheck, UserCog, Settings, PackageCheck, FileText, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChefHat, Calendar, ShoppingBag, Package, Users, Receipt, BarChart3, Fingerprint, LayoutDashboard, UserCheck, UserCog, Settings, PackageCheck, FileText, TrendingUp, ArrowLeftRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { OperationalRole } from '../types';
 import { PAGES } from '../permissions';
 
@@ -11,7 +11,7 @@ interface SidebarProps {
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   dashboard: LayoutDashboard, bookings: Calendar, guestledger: UserCheck, pos: ShoppingBag, kitchen: ChefHat, inventory: Package, receiving: PackageCheck,
-  scheduling: Users, billing: Receipt, quotations: FileText, analytics: BarChart3, auditlogs: Fingerprint, users: UserCog, settings: Settings,
+  scheduling: Users, billing: Receipt, quotations: FileText, sales: TrendingUp, transactions: ArrowLeftRight, analytics: BarChart3, auditlogs: Fingerprint, users: UserCog, settings: Settings,
 };
 
 // Group the permitted pages in sidebar order

@@ -6,7 +6,12 @@ import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordCol
 import { ALL_ROLES, canAccess } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
-import { OperationalRole } from '../src/types';
+import { BillingInvoice, OperationalRole, POSOrder, POSReturn } from '../src/types';
+import { DEFAULT_COMPANY } from '../src/company';
+import { currencyRates, isStockTracked } from '../src/data';
+import { billedIn } from '../src/invoiceMoney';
+import { effectiveVatRate, invoiceTotals, withoutAddedVat } from '../src/vat';
+import { isStayPayment, returnValue, returnableQuantity, saleAmounts } from '../src/sales';
 
 interface SessionUser { id: string; name: string; email: string; role: OperationalRole; tokenHash: string }
 type Req = Request & { user: SessionUser };
@@ -88,6 +93,99 @@ async function nextQuoteNumber(c: PoolConnection): Promise<string> {
   return `QUO-CRES-${new Date().getFullYear()}-${String(Number(row.n) + 1).padStart(4, '0')}`;
 }
 
+// ---- Voids and returns ----
+async function readRecord<T>(c: PoolConnection, collection: Collection, id: string): Promise<T | null> {
+  const [rows] = await c.query<RowDataPacket[]>('SELECT data FROM records WHERE collection = ? AND id = ?', [collection, id]);
+  return rows[0] ? JSON.parse(rows[0].data) : null;
+}
+const saveRecord = (c: PoolConnection, collection: Collection, doc: { id: string }) =>
+  c.query('UPDATE records SET data = ?, version = version + 1 WHERE collection = ? AND id = ?', [JSON.stringify(doc), collection, doc.id]);
+
+async function putBackInStock(c: PoolConnection, order: POSOrder, items: { line: number; quantity: number }[]) {
+  for (const { line, quantity } of items) {
+    const sold = order.items[line].posItem;
+    if (!isStockTracked(sold) || !sold.stockId) continue;
+    const item = await readRecord<any>(c, 'inventory', sold.stockId);
+    if (item) await saveRecord(c, 'inventory', { ...item, stock: Math.round((item.stock + quantity) * 10) / 10, lastUpdated: new Date().toISOString() });
+  }
+}
+
+async function invoicesForBooking(c: PoolConnection, bookingId: string): Promise<BillingInvoice[]> {
+  const [rows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'invoices'");
+  return rows.map(r => JSON.parse(r.data) as BillingInvoice).filter(i => i.guestBookingId === bookingId);
+}
+
+// A sale charged to a room sits on the guest's invoice: take the amount off it while it is still unpaid
+async function creditRoomCharge(c: PoolConnection, order: POSOrder, amountUSD: number, description: string, mustBeUnpaid: boolean) {
+  if (!order.guestBookingId) return;
+  const holding = (await invoicesForBooking(c, order.guestBookingId))
+    .filter(i => i.items.some(it => it.description.startsWith(`POS Order ${order.orderNumber} `)));
+  const unpaid = holding.find(i => i.paymentStatus !== 'Fully Paid');
+  if (!unpaid) {
+    if (holding.length && mustBeUnpaid) throw new HttpError(409, `Invoice ${holding[0].invoiceNumber} with this charge is already paid, so the sale cannot be voided. Process a return instead.`);
+    return;
+  }
+  const settings = { ...DEFAULT_COMPANY, ...(await readRecord<object>(c, 'settings', 'company')) };
+  const invoice = withoutAddedVat(unpaid);
+  const items = [...invoice.items, { description, amountUSD: -amountUSD, source: `POS ${order.department}` as BillingInvoice['items'][number]['source'] }];
+  const totals = invoiceTotals(items.reduce((s, i) => s + i.amountUSD, 0), invoice.vatRate ?? effectiveVatRate(settings));
+  await saveRecord(c, 'invoices', billedIn({ ...invoice, items, ...totals }, invoice.currencySelected, currencyRates(settings)));
+}
+
+// Voiding a suite payment taken at the till puts the amount back on the guest's stay
+async function reverseStayPayments(c: PoolConnection, order: POSOrder) {
+  for (const item of order.items.filter(isStayPayment)) {
+    const booking = await readRecord<any>(c, 'bookings', item.posItem.id.replace('ACC-', ''));
+    if (!booking) continue;
+    const paid = (await invoicesForBooking(c, booking.id)).find(i => i.paymentStatus === 'Fully Paid');
+    if (paid) throw new HttpError(409, `Invoice ${paid.invoiceNumber} for this stay is already marked paid, so this payment cannot be voided here.`);
+    const payoutAmount = Math.max(0, Math.round(((booking.payoutAmount || 0) - item.posItem.priceUSD * item.quantity) * 100) / 100);
+    const paidStatus = payoutAmount <= 0 ? 'Unpaid' : payoutAmount >= booking.totalPriceUSD ? 'Paid' : 'Partial';
+    await saveRecord(c, 'bookings', { ...booking, payoutAmount, paidStatus });
+  }
+}
+
+function reasonFrom(body: any): string {
+  const reason = String(body?.reason || '').trim();
+  if (!reason || reason.length > 300) throw new HttpError(400, 'Give a reason (up to 300 characters).');
+  return reason;
+}
+
+async function findSale(c: PoolConnection, id: string): Promise<POSOrder> {
+  const order = await readRecord<POSOrder>(c, 'orders', id);
+  if (!order) throw new HttpError(404, 'That sale no longer exists.');
+  if (order.voided) throw new HttpError(409, 'This sale has already been voided.');
+  return order;
+}
+
+async function voidSale(c: PoolConnection, user: SessionUser, id: string, body: any) {
+  const reason = reasonFrom(body);
+  const order = await findSale(c, id);
+  if (order.returns?.length) throw new HttpError(409, 'Items on this sale were already returned. Return the rest instead of voiding.');
+  await creditRoomCharge(c, order, order.totalPriceUSD, `Void of POS Order ${order.orderNumber}`, true);
+  await reverseStayPayments(c, order);
+  if (body.restock !== false) await putBackInStock(c, order, order.items.map((i, line) => ({ line, quantity: i.quantity })));
+  await saveRecord(c, 'orders', { ...order, voided: { at: new Date().toISOString(), by: user.name, reason } } as POSOrder);
+  await audit(c, user, 'Void Sale', `Voided ${order.orderNumber} (USD ${order.totalPriceUSD.toFixed(2)}): ${reason}`, order.department);
+}
+
+async function returnSale(c: PoolConnection, user: SessionUser, id: string, body: any) {
+  const reason = reasonFrom(body);
+  const order = await findSale(c, id);
+  const items: POSReturn['items'] = Array.isArray(body.items) ? body.items.map((i: any) => ({ line: Number(i?.line), quantity: Number(i?.quantity) })) : [];
+  const valid = items.length > 0 && new Set(items.map(i => i.line)).size === items.length &&
+    items.every(i => order.items[i.line] && Number.isInteger(i.quantity) && i.quantity > 0 && i.quantity <= returnableQuantity(order, i.line));
+  if (!valid) throw new HttpError(409, 'Check the quantities: they cannot be more than what is left on the sale.');
+  const value = returnValue(order, items);
+  await creditRoomCharge(c, order, value.amountUSD, `Return on POS Order ${order.orderNumber}`, false);
+  const restocked = body.restock !== false;
+  if (restocked) await putBackInStock(c, order, items);
+  const entry: POSReturn = { id: newId('RET'), at: new Date().toISOString(), by: user.name, reason, items, restocked, ...value };
+  await saveRecord(c, 'orders', { ...order, returns: [...(order.returns || []), entry] } as POSOrder);
+  const what = items.map(i => `${i.quantity} x ${order.items[i.line].posItem.name}`).join(', ');
+  await audit(c, user, 'Return Sale', `Return on ${order.orderNumber}: ${what}, refund ${saleAmounts(order).currency} ${value.amount.toFixed(2)}: ${reason}`, order.department);
+}
+
 // Applies one browser change inside the batch transaction, enforcing the rules the UI also follows
 async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<void> {
   const { type, collection, id } = op;
@@ -118,6 +216,8 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
       doc = { ...doc, timestamp: new Date().toISOString(), userId: user.id, userName: user.name, userRole: user.role };
     }
     if (collection === 'goodsReceived') doc = await receiveGoods(c, user, doc);
+    // A new sale cannot arrive already voided or returned, and records who rang it up
+    if (collection === 'orders') doc = { ...doc, voided: undefined, returns: undefined, soldBy: user.name };
     if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
     if (collection === 'inventory' && !(Number(doc.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
     try {
@@ -152,6 +252,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
   }
 
   if (collection === 'orders') {
+    if (current.voided) throw new HttpError(409, 'This order was voided.');
     const changed = Object.keys({ ...current, ...next }).filter(k => JSON.stringify(current[k]) !== JSON.stringify(next[k]));
     const onlyStatus = changed.every(k => ['status', 'statusUpdatedAt', 'statusUpdatedBy'].includes(k));
     if (user.role !== 'Chef/Kitchen' || current.department !== 'Restaurant' || !onlyStatus || !KITCHEN_FLOW[current.status]?.includes(next.status)) {
@@ -341,6 +442,18 @@ export function createApp(pool: Pool, staticDir: string) {
 
   app.delete('/api/reset-requests/:userId', auth, adminOnly, route(async req => {
     await write(pool, async c => { await c.query('DELETE FROM reset_requests WHERE user_id = ?', [req.params.userId]); });
+  }));
+
+  // ---- Voids and returns (management) ----
+  const managersOnly = (req: Request, _res: Response, next: NextFunction) =>
+    next(canAccess((req as Req).user.role, 'sales') ? undefined : new HttpError(403, 'Only management can void or return sales.'));
+
+  app.post('/api/sales/:id/void', auth, managersOnly, route(async req => {
+    await write(pool, c => voidSale(c, req.user, req.params.id, req.body));
+  }));
+
+  app.post('/api/sales/:id/return', auth, managersOnly, route(async req => {
+    await write(pool, c => returnSale(c, req.user, req.params.id, req.body));
   }));
 
   // ---- Shared data ----

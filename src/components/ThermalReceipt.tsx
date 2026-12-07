@@ -1,15 +1,11 @@
 import React from 'react';
 import { CompanySettings, DEFAULT_COMPANY, companyLines } from '../company';
 import { LOGO_BW } from '../logo';
+import { terminalOf } from '../sales';
 import { POSOrder } from '../types';
 import { vatIncluded } from '../vat';
 import { formatMoney, lineAmount, saleOf, ticketTotal } from '../saleMoney';
 import { RECEIPT_CSS } from '../printReceipt';
-
-const TERMINALS: Record<string, string> = {
-  Restaurant: 'Dining Room', Cafe: 'Espresso Bar', Butchery: 'The Butchery', Conferencing: 'Conferences',
-  Entrance: 'Entrance Gate', Pool: 'Pool', Boma: 'Boma', 'Mini Island': 'Mini Island',
-};
 
 interface Props {
   company: CompanySettings;
@@ -25,7 +21,7 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
   const money = (n: number) => formatMoney(n, sale.currency);
   const total = ticketTotal(order.items, sale.rate);
   const vat = vatIncluded(total, vatRate);
-  const terminal = staysPaid.length > 0 ? 'Suite Room Rate' : TERMINALS[order.department] || order.department;
+  const terminal = staysPaid.length > 0 ? 'Suite Room Rate' : terminalOf(order);
 
   const row = (label: string, value: React.ReactNode, className = '') => (
     <div className={`row ${className}`}><span>{label}</span><span className="amount">{value}</span></div>

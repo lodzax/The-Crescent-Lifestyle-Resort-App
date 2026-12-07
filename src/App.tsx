@@ -68,6 +68,9 @@ import CompanySettingsPage from './components/CompanySettingsPage';
 import { CompanySettings, DEFAULT_COMPANY } from './company';
 import GoodsReceiving from './components/GoodsReceiving';
 import Quotations from './components/Quotations';
+import Sales from './components/Sales';
+import Transactions from './components/Transactions';
+import { netOrders } from './sales';
 import { billedIn } from './invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from './vat';
 
@@ -76,7 +79,7 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', billing: 'Billing', quotations: 'Quotations', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', billing: 'Billing', quotations: 'Quotations', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
@@ -113,8 +116,10 @@ export default function App() {
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
+  // Sales less voids and returns
+  const liveOrders = useMemo(() => netOrders(orders), [orders]);
   // Daily revenue trend derived from real orders, bookings and paid invoices
-  const revenueTrend = useMemo(() => computeRevenueTrend(orders, bookings, invoices), [orders, bookings, invoices]);
+  const revenueTrend = useMemo(() => computeRevenueTrend(liveOrders, bookings, invoices), [liveOrders, bookings, invoices]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [company, setCompany] = useState<CompanySettings>(DEFAULT_COMPANY);
@@ -287,6 +292,12 @@ export default function App() {
     syncRef.current?.add('goodsReceived', receipt);
     appendAuditRecord('Receive Goods', 'Inventory', `${receipt.grnNumber} from ${receipt.supplier}: ${receipt.items.map(i => `${i.quantity} ${i.unit} ${i.name}`).join(', ')}`);
     appendLog(`Goods received from ${receipt.supplier} (${receipt.grnNumber}).`);
+  };
+
+  // The server does the work (stock, invoice, audit) in one step; the screen then reloads from it
+  const handleSaleAction = async (orderId: string, action: 'void' | 'return', body: object) => {
+    await api('POST', `/sales/${encodeURIComponent(orderId)}/${action}`, body);
+    await syncRef.current?.refresh(true);
   };
 
   const handleSaveQuotation = (quote: Quotation) => {
@@ -1014,7 +1025,7 @@ export default function App() {
                   <Dashboard 
                     bookings={bookings}
                     inventory={inventory}
-                    orders={orders}
+                    orders={liveOrders}
                     invoices={invoices}
                     role={currentRole}
                     isOffline={isOffline}
@@ -1063,7 +1074,7 @@ export default function App() {
                     company={company}
                     bookings={bookings}
                     invoices={invoices}
-                    orders={orders}
+                    orders={liveOrders}
                     role={currentRole}
                     onPayBookingAccommodation={handlePayBookingAccommodation}
                     onSettleWholeFolio={handleSettleWholeFolio}
@@ -1071,9 +1082,19 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'sales' && (
+                  <Sales
+                    orders={orders}
+                    onVoid={(id, body) => handleSaleAction(id, 'void', body)}
+                    onReturn={(id, body) => handleSaleAction(id, 'return', body)}
+                  />
+                )}
+
+                {activeTab === 'transactions' && <Transactions orders={orders} />}
+
                 {activeTab === 'kitchen' && (
                   <Kitchen
-                    orders={orders}
+                    orders={liveOrders}
                     staff={staff}
                     role={currentRole}
                     onUpdateStatus={handleUpdateOrderStatus}
@@ -1083,7 +1104,7 @@ export default function App() {
                 {activeTab === 'inventory' && (
                   <Inventory 
                     inventory={inventory}
-                    orders={orders}
+                    orders={liveOrders}
                     role={currentRole}
                     onUpdateStock={handleUpdateStock}
                     onAddInventoryItem={handleAddInventoryItem}
@@ -1132,7 +1153,7 @@ export default function App() {
                     revenueTrend={revenueTrend}
                     invoices={invoices}
                     bookings={bookings}
-                    orders={orders}
+                    orders={liveOrders}
                     onTriggerNotificationLog={handleTriggerNotificationLog}
                     onAddMessage={appendLog}
                   />
