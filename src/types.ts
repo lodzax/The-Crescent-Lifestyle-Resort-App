@@ -123,6 +123,8 @@ export interface StaffSchedule {
 }
 
 export interface BillingInvoice {
+  amountTendered?: number; // cash handed over, in currencySelected
+  changeDue?: number; // in currencySelected
   exchangeRate?: number; // units of currencySelected per USD, fixed once paid
   vatRate?: number; // VAT percent the tax was calculated at
   id: string;

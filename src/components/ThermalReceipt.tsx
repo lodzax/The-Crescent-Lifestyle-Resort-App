@@ -1,0 +1,90 @@
+import React from 'react';
+import { CompanySettings, companyLines } from '../company';
+import { POSOrder } from '../types';
+import { vatIncluded } from '../vat';
+import { formatMoney, lineAmount, saleOf, ticketTotal } from '../saleMoney';
+import { RECEIPT_CSS } from '../printReceipt';
+
+const TERMINALS: Record<string, string> = {
+  Restaurant: 'Dining Room', Cafe: 'Espresso Bar', Butchery: 'The Butchery', Conferencing: 'Conferences',
+  Entrance: 'Entrance Gate', Pool: 'Pool', Boma: 'Boma', 'Mini Island': 'Mini Island',
+};
+
+interface Props {
+  company: CompanySettings;
+  order: POSOrder;
+  vatRate: number;
+  servedBy?: string;
+  staysPaid: { bookingId: string; guestName: string; room: string; amount: number }[];
+}
+
+// The receipt exactly as it prints, also used as the on-screen preview
+const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order, vatRate, servedBy, staysPaid }, ref) => {
+  const sale = saleOf(order);
+  const money = (n: number) => formatMoney(n, sale.currency);
+  const total = ticketTotal(order.items, sale.rate);
+  const vat = vatIncluded(total, vatRate);
+  const terminal = staysPaid.length > 0 ? 'Suite Room Rate' : TERMINALS[order.department] || order.department;
+
+  const row = (label: string, value: React.ReactNode, className = '') => (
+    <div className={`row ${className}`}><span>{label}</span><span className="amount">{value}</span></div>
+  );
+  const detail = (label: string, value?: string) =>
+    value ? <div className="row"><span>{label}</span><span>{value}</span></div> : null;
+
+  return (
+    <>
+      <style>{RECEIPT_CSS}</style>
+      <div className="rcpt" ref={ref}>
+        <div className="center">
+          <p className="name">{company.name}</p>
+          {companyLines(company).flatMap(line => line.split(' | ')).map((line, i) => <p key={i} className="small">{line}</p>)}
+        </div>
+        <div className="rule" />
+        <p className="center title">{order.guestBookingId ? 'ROOM CHARGE - NOT YET PAID' : 'SALES RECEIPT'}</p>
+        <div className="rule" />
+
+        {detail('Receipt no', order.orderNumber)}
+        {detail('Date', new Date(order.timestamp).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}
+        {detail('Terminal', terminal)}
+        {order.tableOrRoom !== terminal && detail('Table / room', order.tableOrRoom)}
+        {detail('Served by', servedBy)}
+        {detail('Customer', order.customerName)}
+        <div className="rule" />
+
+        {order.items.map((item, i) => (
+          <div key={i} className="item">
+            <p className="bold">{item.posItem.name}</p>
+            {row(`${item.quantity} x ${money(lineAmount(item.posItem.priceUSD, 1, sale.rate))}`, money(lineAmount(item.posItem.priceUSD, item.quantity, sale.rate)))}
+          </div>
+        ))}
+        <div className="rule" />
+
+        {vatRate > 0 && row('Excluding VAT', money(total - vat))}
+        {vatRate > 0 && row(`VAT ${vatRate}%`, money(vat))}
+        {row(`TOTAL ${sale.currency}`, money(total), 'total')}
+        {order.amountTendered !== undefined && (<>
+          {row('Amount tendered', money(order.amountTendered))}
+          {row('CHANGE', money(order.changeDue || 0), 'bold')}
+        </>)}
+        {sale.currency !== 'USD' && (
+          <p className="small">Equivalent USD {order.totalPriceUSD.toFixed(2)} at {sale.rate} {sale.currency} per USD</p>
+        )}
+
+        {staysPaid.length > 0 && (<>
+          <div className="rule" />
+          <p className="bold">Accommodation paid</p>
+          {staysPaid.map(s => <React.Fragment key={s.bookingId}>{row(`${s.guestName} (${s.room})`, money(lineAmount(s.amount, 1, sale.rate)))}</React.Fragment>)}
+        </>)}
+
+        <div className="rule" />
+        <div className="center">
+          <p className="bold">Thank you for your visit!</p>
+          <p className="small">Please keep this receipt.</p>
+        </div>
+      </div>
+    </>
+  );
+});
+
+export default ThermalReceipt;

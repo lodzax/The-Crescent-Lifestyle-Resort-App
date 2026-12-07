@@ -1,6 +1,7 @@
 import React from 'react';
 import { CurrencyType } from '../types';
-import { cents, formatMoney } from '../saleMoney';
+import { cents } from '../saleMoney';
+import { formatAmount } from '../invoiceMoney';
 
 interface Props {
   total: number; // already in the selected currency
@@ -25,7 +26,7 @@ export default function TenderPanel({ total, currency, value, onChange }: Props)
       {tendered !== null && (
         <div role="status" className={`flex justify-between font-bold ${difference < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
           <span>{difference < 0 ? 'Still to pay' : 'Change'}</span>
-          <span className="text-sm">{formatMoney(Math.abs(difference), currency)}</span>
+          <span className="text-sm">{formatAmount(Math.abs(difference), currency)}</span>
         </div>
       )}
     </div>

@@ -5,7 +5,7 @@
 - **Clients:** any computer or tablet on the same network with a current web browser.
 
 ## Server
-1. Run `CrescentServerSetup-1.1.0.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
+1. Run `CrescentServerSetup-1.1.2.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
    may warn: choose **More info > Run anyway**.
 2. Enter the first administrator's name, email and password, and the web port (default 8080).
 3. When it finishes, open **Client addresses** to see what the other computers should type.
@@ -18,9 +18,17 @@ Enter stock counts under Inventory, add staff to the roster and create accounts 
 ## Clients
 Open `http://SERVER-NAME:8080` in a browser, or install a shortcut:
 
-- **Windows:** run `CrescentClientSetup-1.1.0.exe`.
-- **Linux:** run `bash CrescentClientSetup-1.1.0.sh` and enter the server when asked (or pass
+- **Windows:** run `CrescentClientSetup-1.1.2.exe`.
+- **Linux:** run `bash CrescentClientSetup-1.1.2.sh` and enter the server when asked (or pass
   `--server 192.168.1.10 --port 8080`). Use `sudo` to install for every user. `--uninstall` removes it.
+
+## Receipt printer (POS-80C, 80mm)
+
+Set this up once on each till computer:
+
+1. Connect the printer, install the driver supplied with it and make it the default printer.
+2. In the printer's preferences choose the 80mm paper size (often listed as 80 x 297mm or 72mm) and turn on cutting after each document if offered.
+3. In the app, complete a sale and press **Print receipt**. In the browser's print window set **Margins** to None, **Scale** to 100% and untick **Headers and footers**. The browser remembers these.
 
 ## Data, backups and upgrades
 - Everything is under `C:\ProgramData\CrescentLifestyle` (database, settings, logs, backups).

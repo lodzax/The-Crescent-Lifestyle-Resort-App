@@ -86,7 +86,13 @@ export function buildInvoicePdf(invoices: BillingInvoice[], company: CompanySett
       total('USD equivalent', money(inv.totalUSD));
       total('Rate per USD', String(Number(rate.toFixed(4))));
     }
-    if (inv.paymentStatus === 'Fully Paid') total('Payment method', inv.paymentMethod);
+    if (inv.paymentStatus === 'Fully Paid') {
+      total('Payment method', inv.paymentMethod);
+      if (inv.amountTendered !== undefined) {
+        total('Amount tendered', money(inv.amountTendered));
+        total('Change', money(inv.changeDue || 0));
+      }
+    }
   });
   return doc;
 }
@@ -105,9 +111,9 @@ export function buildInvoiceWorkbook(invoices: BillingInvoice[], company: Compan
     return { ...sale, amounts: invoiceAmounts(i, sale.rate) };
   });
   add('Invoices', [
-    ['Invoice No', 'Date', 'Guest', 'Email', 'Status', 'Payment Method', 'Subtotal (USD)', 'VAT Rate (%)', 'VAT (USD)', 'Discount (USD)', 'Total (USD)', 'Billing Currency', 'Rate per USD', 'Total (Billing Currency)'],
-    ...invoices.map((i, n) => [i.invoiceNumber, day(i.timestamp), i.guestName, i.guestEmail, i.paymentStatus, i.paymentMethod, i.subtotalUSD, invoiceVatRate(i), i.taxUSD, i.discountUSD, i.totalUSD, billed[n].currency, billed[n].rate, billed[n].amounts.total]),
-  ], [20, 13, 24, 28, 12, 16, 14, 11, 14, 14, 12, 16, 12, 22]);
+    ['Invoice No', 'Date', 'Guest', 'Email', 'Status', 'Payment Method', 'Subtotal (USD)', 'VAT Rate (%)', 'VAT (USD)', 'Discount (USD)', 'Total (USD)', 'Billing Currency', 'Rate per USD', 'Total (Billing Currency)', 'Amount Tendered', 'Change'],
+    ...invoices.map((i, n) => [i.invoiceNumber, day(i.timestamp), i.guestName, i.guestEmail, i.paymentStatus, i.paymentMethod, i.subtotalUSD, invoiceVatRate(i), i.taxUSD, i.discountUSD, i.totalUSD, billed[n].currency, billed[n].rate, billed[n].amounts.total, i.amountTendered ?? '', i.changeDue ?? '']),
+  ], [20, 13, 24, 28, 12, 16, 14, 11, 14, 14, 12, 16, 12, 22, 16, 10]);
   add('Line items', [
     ['Invoice No', 'Guest', 'Description', 'Service', 'Amount (USD)', 'Billing Currency', 'Amount (Billing Currency)'],
     ...invoices.flatMap((i, n) => i.items.map((it, line) => [i.invoiceNumber, i.guestName, it.description, it.source, it.amountUSD, billed[n].currency, billed[n].amounts.lines[line]])),

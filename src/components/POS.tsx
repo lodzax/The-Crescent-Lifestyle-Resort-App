@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   ShoppingBag, 
   Trash2, 
@@ -19,7 +19,6 @@ import {
   Building2,
   Receipt as ReceiptIcon,
   FileText,
-  ShieldCheck,
   X,
   Ticket,
   Users,
@@ -36,6 +35,8 @@ import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
 import { cents, formatMoney, lineAmount, saleOf, ticketTotal, TILL_CURRENCIES } from '../saleMoney';
 import TenderPanel from './TenderPanel';
+import ThermalReceipt from './ThermalReceipt';
+import { printReceipt } from '../printReceipt';
 import { effectiveVatRate, vatIncluded } from '../vat';
 
 interface POSProps {
@@ -299,6 +300,7 @@ export default function POS({ company,
   const [lastOrderPrinted, setLastOrderPrinted] = useState<POSOrder | null>(null);
   const [accommodationsPaidThisCheckout, setAccommodationsPaidThisCheckout] = useState<{bookingId: string, guestName: string, room: string, amount: number}[]>([]);
   const [showPOSReceipt, setShowPOSReceipt] = useState(false);
+  const receiptRef = useRef<HTMLDivElement>(null);
   const [showPOSInvoice, setShowPOSInvoice] = useState(false);
 
   // Live search & filters
@@ -1441,129 +1443,44 @@ export default function POS({ company,
 
       {/* 🧾 THERMAL POS RECEIPT MODAL */}
       {showPOSReceipt && lastOrderPrinted && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in">
-          <div className="bg-orange-600 text-white rounded-lg shadow-2xl border border-slate-750 p-5 w-full max-w-sm flex flex-col justify-between max-h-[90vh]">
-            <div className="flex justify-between items-center pb-2 border-b border-slate-800">
-              <div className="flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                <span className="text-xs font-bold text-orange-400">POS RECEIPT</span>
-              </div>
-              <button 
-                onClick={() => setShowPOSReceipt(false)}
-                className="text-slate-400 hover:text-white p-1 rounded-full cursor-pointer"
-              >
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in" role="dialog" aria-modal="true" aria-label="POS receipt">
+          <div className="bg-white rounded-xl shadow-2xl p-4 w-full max-w-sm flex flex-col max-h-[92vh]">
+            <div className="flex justify-between items-center pb-2 border-b border-slate-200">
+              <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5"><ReceiptIcon className="h-4 w-4 text-brand-800" /> Receipt preview (80mm)</span>
+              <button onClick={() => setShowPOSReceipt(false)} aria-label="Close" className="text-slate-400 hover:text-slate-800 p-1 rounded-full cursor-pointer">
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            {/* Scrollable Receipt Body */}
-            <div className="flex-1 overflow-y-auto my-3 pr-1 bg-white text-slate-900 p-4 rounded-lg text-[11px] shadow-inner space-y-4">
-              
-              {/* Header */}
-              <div className="text-center space-y-1 pb-2 border-b border-dashed border-slate-300">
-                <h3 className="font-bold text-sm text-slate-955 uppercase">{company.name}</h3>
-                <CompanyDetails company={company} className="text-[11px] text-slate-500 leading-tight break-words" />
-                <p className="text-[11px] font-bold text-slate-800 bg-slate-100 rounded-lg py-0.5 mt-1">SALES RECEIPT</p>
+            <div className="flex-1 min-h-0 overflow-y-auto my-3 bg-slate-200 rounded-lg py-3">
+              <div className="mx-auto w-[80mm] max-w-full bg-white shadow-md py-1">
+                <ThermalReceipt
+                  ref={receiptRef}
+                  company={company}
+                  order={lastOrderPrinted}
+                  vatRate={printedVatRate}
+                  servedBy={staff.find(s => s.id === lastOrderPrinted.waiterId)?.staffName}
+                  staysPaid={accommodationsPaidThisCheckout}
+                />
               </div>
-
-              {/* Meta */}
-              <div className="space-y-0.5 text-slate-600">
-                <div className="flex justify-between">
-                  <span>DATE: {new Date(lastOrderPrinted.timestamp).toLocaleString()}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>RECEIPT NO: {lastOrderPrinted.orderNumber}</span>
-                </div>
-                {lastOrderPrinted.customerName && <div className="font-bold break-words">CUSTOMER: {lastOrderPrinted.customerName}</div>}
-                <div className="flex justify-between">
-                  <span>TERMINAL ID: {({ Restaurant: 'T-01_DINING_POS', Cafe: 'T-02_CAFE_POS', Butchery: 'T-03_BUTCHERY_POS', Conferencing: 'T-04_CONF_POS', Entrance: 'T-06_ENTRANCE_POS', Pool: 'T-07_POOL_POS', Boma: 'T-08_BOMA_POS', 'Mini Island': 'T-09_ISLAND_POS' } as Record<string, string>)[lastOrderPrinted.department] || 'T-05_ACCOM_POS'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>CASHIER ID: OPERATOR_{lastOrderPrinted.waiterId || 'SYSTEM'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>BILL ROUTE: <span className="font-bold text-slate-800 bg-slate-100 px-1 rounded-lg">{lastOrderPrinted.tableOrRoom}</span></span>
-                </div>
-                {accommodationsPaidThisCheckout.length > 0 && (
-                  <div className="bg-emerald-50 text-emerald-800 p-1 rounded-lg border border-emerald-200 mt-1">
-                    <span className="font-bold block">FOLIO RESIDENT ACCOMMODATION DETECTED:</span>
-                    {accommodationsPaidThisCheckout.map(x => (
-                      <span key={x.bookingId} className="block text-[11px]">• {x.guestName} (Room {x.room}) paid {printedLine(x.amount)}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Items Table */}
-              <div className="space-y-1.5 pt-3 border-t border-dashed border-slate-300">
-                <div className="flex justify-between font-bold text-slate-800">
-                  <span className="w-1/2">ITEM DESCRIPTION</span>
-                  <span className="w-1/6 text-center">QTY</span>
-                  <span className="w-1/3 text-right">TOTAL ({printedSale.currency})</span>
-                </div>
-                
-                {lastOrderPrinted.items.map((itm, idx) => (
-                  <div key={idx} className="flex justify-between text-slate-700 leading-tight">
-                    <span className="w-1/2 break-words">{itm.posItem.name}</span>
-                    <span className="w-1/6 text-center">{itm.quantity}</span>
-                    <span className="w-1/3 text-right font-bold">{printedLine(itm.posItem.priceUSD, itm.quantity)}</span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Totals & Tax */}
-              <div className="pt-3 border-t border-dashed border-slate-300 space-y-1">
-                <div className="flex justify-between text-slate-705">
-                  <span>SUBTOTAL</span>
-                  <span>{printedMoney(printedTotal)}</span>
-                </div>
-                {printedVatRate > 0 && (
-                <div className="flex justify-between text-slate-605">
-                  <span>VAT ({printedVatRate}% VAT INC)</span>
-                  <span>{printedMoney(vatIncluded(printedTotal, printedVatRate))}</span>
-                </div>
-                )}
-                <div className="flex justify-between font-bold text-slate-950 text-xs border-t border-slate-300 pt-1">
-                  <span>TOTAL {printedSale.currency}</span>
-                  <span>{printedMoney(printedTotal)}</span>
-                </div>
-                {lastOrderPrinted.amountTendered !== undefined && (<>
-                  <div className="flex justify-between"><span>AMOUNT TENDERED</span><span>{printedMoney(lastOrderPrinted.amountTendered)}</span></div>
-                  <div className="flex justify-between font-bold"><span>CHANGE</span><span>{printedMoney(lastOrderPrinted.changeDue || 0)}</span></div>
-                </>)}
-                {printedSale.currency !== 'USD' && (
-                  <div className="flex justify-between text-slate-500">
-                    <span>USD {lastOrderPrinted.totalPriceUSD.toFixed(2)} at {printedSale.rate}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-3 border-t border-dashed border-slate-300 text-[7.5px] text-center text-slate-500">
-                <span className="block font-bold mt-1 text-slate-850">*** THANK YOU FOR VISITING CRESCENT ***</span>
-              </div>
-
             </div>
 
-            {/* Modal Controls */}
-            <div className="space-y-2 mt-2 pt-2 border-t border-slate-800">
-              <button 
-                onClick={() => { setShowPOSInvoice(true); setShowPOSReceipt(false); }}
-                className="w-full py-1.5 bg-slate-800 hover:bg-slate-750 text-[11px] font-bold text-sky-400 border border-sky-900 rounded-lg flex items-center justify-center gap-1 cursor-pointer"
+            <div className="space-y-2">
+              <button
+                onClick={() => receiptRef.current && printReceipt(receiptRef.current)}
+                className="w-full py-2.5 bg-brand-800 hover:bg-brand-900 text-gold-100 rounded-lg text-xs font-bold cursor-pointer"
               >
-                <FileText className="h-3 w-3" /> View Full A4 Tax Invoice
+                Print receipt
               </button>
               <div className="grid grid-cols-2 gap-2">
-                <button 
-                  onClick={() => window.print()}
-                  className="py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                <button
+                  onClick={() => { setShowPOSInvoice(true); setShowPOSReceipt(false); }}
+                  className="py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  PRINT COLD TICKET
+                  <FileText className="h-3 w-3" /> View A4 Tax Invoice
                 </button>
-                <button 
-                  onClick={() => setShowPOSReceipt(false)}
-                  className="py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-bold cursor-pointer"
-                >
-                  CLOSE REGISTER
+                <button onClick={() => setShowPOSReceipt(false)} className="py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-[11px] font-bold cursor-pointer">
+                  Close
                 </button>
               </div>
             </div>

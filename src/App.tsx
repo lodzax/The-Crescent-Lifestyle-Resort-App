@@ -501,19 +501,20 @@ export default function App() {
   };
 
   // Billing settlement
-  const handlePayInvoice = (id: string, method: any) => {
+  const handlePayInvoice = (id: string, method: any, cash?: { amountTendered: number; changeDue: number }) => {
     const updated = invoices.map(inv => inv.id === id ? {
       ...billedIn(inv, inv.currencySelected, currencyRates(company)),
       paymentStatus: 'Fully Paid' as const,
       paymentMethod: method,
-      notifiedStatus: 'Sent Automatically' as const
+      notifiedStatus: 'Sent Automatically' as const,
+      ...cash
     } : inv);
     setInvoices(updated);
     persistState('crescent_invoices', updated);
 
     const targetInvoice = invoices.find(inv => inv.id === id);
     if (targetInvoice) {
-      appendAuditRecord('Settle Invoice', 'Finance', `Cleared checkout total USD ${targetInvoice.totalUSD} via ${method}`);
+      appendAuditRecord('Settle Invoice', 'Finance', `Cleared checkout total USD ${targetInvoice.totalUSD} via ${method}${cash ? ` (tendered ${targetInvoice.currencySelected} ${cash.amountTendered.toFixed(2)}, change ${cash.changeDue.toFixed(2)})` : ''}`);
       appendLog(`Invoice ${targetInvoice.invoiceNumber} paid in full in currency ${targetInvoice.currencySelected}. Paid values synchronized.`);
     }
   };

@@ -26,6 +26,8 @@ import { uid } from '../utils';
 import * as XLSX from 'xlsx';
 import { buildInvoicePdf, buildInvoiceWorkbook } from '../invoiceExport';
 import CompanyDetails from './CompanyDetails';
+import TenderPanel from './TenderPanel';
+import { cents, TILL_CURRENCIES } from '../saleMoney';
 import { CompanySettings } from '../company';
 
 interface BillingProps {
@@ -33,7 +35,7 @@ interface BillingProps {
   invoices: BillingInvoice[];
   bookings: GuestBooking[];
   role: OperationalRole;
-  onPayInvoice: (id: string, method: string) => void;
+  onPayInvoice: (id: string, method: string, cash?: { amountTendered: number; changeDue: number }) => void;
   onSetCurrency: (id: string, currency: CurrencyType) => void;
   onAddInvoice: (invoice: BillingInvoice) => void;
   onTriggerNotificationLog: (log: any) => void;
@@ -185,12 +187,22 @@ export default function Billing({
   const amounts = selectedInvoice ? invoiceAmounts(selectedInvoice, sale.rate) : { lines: [] as number[], subtotal: 0, tax: 0, discount: 0, total: 0 };
   const billed = (n: number) => formatAmount(n, sale.currency);
 
+  // Cash handed over. It is cleared if the invoice, its currency or its total changes.
+  const tenderKey = `${selectedId}|${sale.currency}|${amounts.total}`;
+  const [tender, setTender] = useState({ key: '', value: '' });
+  const tendered = tender.key === tenderKey ? tender.value : '';
+  const payingCash = methodChoice === 'Cash' && !!selectedInvoice && selectedInvoice.paymentStatus !== 'Fully Paid';
+  const cashShort = payingCash && !(tendered !== '' && Number(tendered) >= amounts.total);
+  const cashRates = rates.filter(r => TILL_CURRENCIES.includes(r.code) || r.code === sale.currency);
+
   // Finalize settlement
   const handleSettlePayout = () => {
-    if (!selectedInvoice) return;
+    if (!selectedInvoice || cashShort) return;
     
     // update status to fully paid
-    onPayInvoice(selectedInvoice.id, methodChoice);
+    onPayInvoice(selectedInvoice.id, methodChoice, payingCash
+      ? { amountTendered: cents(Number(tendered)), changeDue: cents(Number(tendered) - amounts.total) }
+      : undefined);
     const currency = sale.currency;
     const conTotal = amounts.total;
 
@@ -536,7 +548,7 @@ export default function Billing({
               </div>
               <div className="text-right">
                 <span className="text-slate-450 text-[11px] block">PAYMENT SPECIFICATIONS:</span>
-                <strong className="text-slate-800 block mt-0.5">{selectedInvoice.paymentMethod}</strong>
+                <strong className="text-slate-800 block mt-0.5">{selectedInvoice.paymentStatus === 'Fully Paid' ? selectedInvoice.paymentMethod : methodChoice}</strong>
                 {selectedInvoice.guestBookingId && (
                   <span className="text-indigo-700 font-bold block mt-1">Suite Key: {selectedBookingLedgerId || selectedInvoice.guestBookingId}</span>
                 )}
@@ -584,7 +596,23 @@ export default function Billing({
                 <span>Total ({sale.currency})</span>
                 <span>{billed(amounts.total)}</span>
               </div>
+              {selectedInvoice.paymentStatus === 'Fully Paid' && selectedInvoice.amountTendered !== undefined && (<>
+                <div className="flex justify-between text-slate-600"><span>Amount tendered</span><span>{billed(selectedInvoice.amountTendered)}</span></div>
+                <div className="flex justify-between font-bold text-emerald-700"><span>Change</span><span>{billed(selectedInvoice.changeDue || 0)}</span></div>
+              </>)}
             </div>
+
+            {payingCash && (
+              <div className="p-3 rounded-lg border border-slate-200 bg-slate-50 space-y-2" aria-label="Cash payment">
+                <label className="flex items-center justify-between gap-3 text-xs font-bold text-slate-700">
+                  Currency
+                  <select value={sale.currency} onChange={e => onSetCurrency(selectedInvoice.id, e.target.value as CurrencyType)} className="w-48 text-xs p-1.5 rounded-lg border border-slate-300 bg-white cursor-pointer">
+                    {cashRates.map(r => <option key={r.code} value={r.code}>{r.code} - {r.name}</option>)}
+                  </select>
+                </label>
+                <TenderPanel total={amounts.total} currency={sale.currency} value={tendered} onChange={value => setTender({ key: tenderKey, value })} />
+              </div>
+            )}
 
             {/* Billing currency and settlement */}
             <div className="p-3 bg-indigo-600 text-white rounded-lg gap-3 flex flex-col sm:flex-row sm:items-center justify-between">
@@ -601,7 +629,7 @@ export default function Billing({
 
               {selectedInvoice.paymentStatus !== 'Fully Paid' && (
                 <div className="flex gap-1 flex-wrap">
-                  <select
+                  {!payingCash && <select
                     value={sale.currency}
                     onChange={e => onSetCurrency(selectedInvoice.id, e.target.value as CurrencyType)}
                     aria-label="Invoice currency"
@@ -610,16 +638,17 @@ export default function Billing({
                     {rates.map(curr => (
                       <option key={curr.code} value={curr.code}>{curr.code} ({curr.symbol})</option>
                     ))}
-                  </select>
+                  </select>}
 
                   {/* Payment method */}
                   <select
                     value={methodChoice}
                     onChange={e => setMethodChoice(e.target.value as any)}
+                    aria-label="Payment method"
                     className="text-xs p-1 text-white bg-slate-800 border border-slate-700 rounded-lg focus:outline-none"
                   >
                     <option value="Card">Visa/Gold Key</option>
-                    <option value="Cash">Cash Ledger</option>
+                    <option value="Cash">Cash</option>
                     <option value="Bank Transfer">Bank Wire</option>
                     <option value="Mobile Pay">Mobile Wallet</option>
                   </select>
@@ -648,7 +677,9 @@ export default function Billing({
               {selectedInvoice.paymentStatus !== 'Fully Paid' ? (
                 <button
                   onClick={handleSettlePayout}
-                  className="p-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  disabled={cashShort}
+                  title={cashShort ? 'Enter an amount tendered that covers the total' : undefined}
+                  className="disabled:opacity-40 disabled:cursor-not-allowed p-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >
                   <CreditCard className="h-3.5 w-3.5 text-indigo-200" /> Execute Settlement Payout
                 </button>
