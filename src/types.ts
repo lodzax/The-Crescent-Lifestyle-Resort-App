@@ -21,6 +21,8 @@ export type BookingType = 'Accommodation' | 'Conferencing' | 'Meals' | 'Weddings
 
 export interface GuestBooking {
   vatRate?: number; // VAT percent in force when recorded
+  payments?: { at: string; amount: number; method: string }[]; // folio payments taken outside the till
+  chargesPaid?: number; // USD paid toward POS sales charged to the room
   id: string;
   guestName: string;
   guestEmail: string;
@@ -185,6 +187,9 @@ export interface Quotation {
 }
 
 export interface BillingInvoice {
+  paidAt?: string; // when it was settled
+  collectedUSD?: number; // received when settled in Billing, after anything paid earlier
+  settledByBooking?: boolean; // closed by a booking payment, which carries the money
   amountTendered?: number; // cash handed over, in currencySelected
   changeDue?: number; // in currencySelected
   exchangeRate?: number; // units of currencySelected per USD, fixed once paid

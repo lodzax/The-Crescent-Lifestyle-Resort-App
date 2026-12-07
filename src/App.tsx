@@ -57,6 +57,9 @@ import Inventory from './components/Inventory';
 import Scheduling from './components/Scheduling';
 import Billing from './components/Billing';
 import Analytics from './components/Analytics';
+import Reports from './components/Reports';
+import { bookingAfterInvoice, coveredByFolio, folioOf, paidEarlier, roomPaid, roomStatus } from './folio';
+import { cents } from './saleMoney';
 import GuestLedger from './components/GuestLedger';
 import AuditLogs from './components/AuditLogs';
 import UserManagement from './components/UserManagement';
@@ -80,7 +83,7 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
@@ -478,7 +481,8 @@ export default function App() {
          } else {
            // create a brand new draft invoices
            const subtotal = order.totalPriceUSD;
-           const totals = invoiceTotals(bMatch.totalPriceUSD + subtotal, effectiveVatRate(company));
+           const roomBilled = invoices.some(i => i.guestBookingId === order.guestBookingId && i.items.some(it => it.source === 'Booking'));
+           const totals = invoiceTotals((roomBilled ? 0 : bMatch.totalPriceUSD) + subtotal, effectiveVatRate(company));
            const newInv: BillingInvoice = {
              id: uid('INV'),
              invoiceNumber: `INV-CRES-2026-000${invoices.length + 1}`,
@@ -486,7 +490,7 @@ export default function App() {
              guestName: bMatch.guestName,
              guestEmail: bMatch.guestEmail,
              items: [
-               { description: `Initial Room Charges - ${bMatch.details}`, amountUSD: bMatch.totalPriceUSD, source: 'Booking' },
+               ...(roomBilled ? [] : [{ description: `Initial Room Charges - ${bMatch.details}`, amountUSD: bMatch.totalPriceUSD, source: 'Booking' as const }]),
                { description: `POS Order ${order.orderNumber} ${order.department}`, amountUSD: order.totalPriceUSD, source: `POS ${order.department}` as any }
              ],
              ...totals,
@@ -539,9 +543,20 @@ export default function App() {
 
   // Billing settlement
   const handlePayInvoice = (id: string, method: any, cash?: { amountTendered: number; changeDue: number }) => {
+    const open = invoices.find(inv => inv.id === id && inv.paymentStatus !== 'Fully Paid');
+    if (!open) return;
+    const collectedUSD = cents(open.totalUSD - paidEarlier(open, bookings, invoices));
+    const stay = bookings.find(b => b.id === open.guestBookingId);
+    if (stay) {
+      const updatedBookings = bookings.map(b => b.id === stay.id ? bookingAfterInvoice(b, open, invoices) : b);
+      setBookings(updatedBookings);
+      persistState('crescent_bookings', updatedBookings);
+    }
     const updated = invoices.map(inv => inv.id === id ? {
       ...billedIn(inv, inv.currencySelected, currencyRates(company)),
+      collectedUSD,
       paymentStatus: 'Fully Paid' as const,
+      paidAt: new Date().toISOString(),
       paymentMethod: method,
       notifiedStatus: 'Sent Automatically' as const,
       ...cash
@@ -551,61 +566,51 @@ export default function App() {
 
     const targetInvoice = invoices.find(inv => inv.id === id);
     if (targetInvoice) {
-      appendAuditRecord('Settle Invoice', 'Finance', `Cleared checkout total USD ${targetInvoice.totalUSD} via ${method}${cash ? ` (tendered ${targetInvoice.currencySelected} ${cash.amountTendered.toFixed(2)}, change ${cash.changeDue.toFixed(2)})` : ''}`);
+      appendAuditRecord('Settle Invoice', 'Finance', `Cleared checkout total USD ${targetInvoice.totalUSD} (received now USD ${collectedUSD.toFixed(2)}) via ${method}${cash ? ` (tendered ${targetInvoice.currencySelected} ${cash.amountTendered.toFixed(2)}, change ${cash.changeDue.toFixed(2)})` : ''}`);
       appendLog(`Invoice ${targetInvoice.invoiceNumber} paid in full in currency ${targetInvoice.currencySelected}. Paid values synchronized.`);
     }
   };
 
-  const handlePayBookingAccommodation = (id: string, amount: number, method: string, currency: string) => {
-    // 1. Update booking layout
-    const updatedBookings = bookings.map(b => {
-      if (b.id === id) {
-        const newPayout = parseFloat(((b.payoutAmount || 0) + amount).toFixed(2));
-        const newPaidStatus = newPayout >= b.totalPriceUSD ? 'Paid' as const : 'Partial' as const;
-        return {
-          ...b,
-          payoutAmount: newPayout,
-          paidStatus: newPaidStatus
-        };
-      }
-      return b;
-    });
+  // Money taken against a stay at the till or on the Guest Ledger.
+  // viaTill: it is already on a POS receipt, so it is not recorded a second time.
+  const recordFolioPayment = (id: string, paid: { room: number; charges: number }, method: string, currency: string, viaTill = false) => {
+    const target = bookings.find(b => b.id === id);
+    const amount = cents(paid.room + paid.charges);
+    if (!target || amount <= 0) return;
+    const next: GuestBooking = {
+      ...target,
+      payoutAmount: cents((target.payoutAmount || 0) + paid.room),
+      chargesPaid: cents((target.chargesPaid || 0) + paid.charges),
+      ...(viaTill ? {} : { payments: [...(target.payments || []), { at: new Date().toISOString(), amount, method }] }),
+    };
+    next.paidStatus = roomStatus(roomPaid(next, invoices), next.totalPriceUSD);
+    const updatedBookings = bookings.map(b => b.id === id ? next : b);
     setBookings(updatedBookings);
     persistState('crescent_bookings', updatedBookings);
 
-    // 3. Mark any corresponding Draft/Unpaid invoice for this booking as settled if payout completes totalPriceUSD
-    const targetB = bookings.find(b => b.id === id);
-    if (targetB) {
-      const updatedInvoices = invoices.map(inv => {
-        if (inv.guestBookingId === id && inv.paymentStatus !== 'Fully Paid') {
-          const newPayout = (targetB.payoutAmount || 0) + amount;
-          if (newPayout >= targetB.totalPriceUSD) {
-            return {
-              ...billedIn(inv, currency as CurrencyType, currencyRates(company)),
-              paymentStatus: 'Fully Paid' as const,
-              paymentMethod: method as any
-            };
-          }
-        }
-        return inv;
-      });
-      setInvoices(updatedInvoices);
-      persistState('crescent_invoices', updatedInvoices);
+    // Close the stay's invoices only when everything on them has now been paid
+    const folio = folioOf(next, liveOrders, invoices);
+    const updatedInvoices = invoices.map(inv => inv.guestBookingId === id && inv.paymentStatus !== 'Fully Paid' && coveredByFolio(inv, folio)
+      ? { ...billedIn(inv, currency as CurrencyType, currencyRates(company)), paymentStatus: 'Fully Paid' as const, paidAt: new Date().toISOString(), settledByBooking: true, paymentMethod: method as any }
+      : inv);
+    setInvoices(updatedInvoices);
+    persistState('crescent_invoices', updatedInvoices);
 
-      appendAuditRecord('Booking Settle', 'Reception', `Processed accommodation rate payment of USD ${amount} for ${targetB.guestName} via ${method}`);
-      appendLog(`Settle: Guest ${targetB.guestName} paid $${amount}. Updated status on room ${targetB.details}.`);
-    }
+    appendAuditRecord('Booking Settle', 'Reception', `Processed folio payment of USD ${amount.toFixed(2)} (room ${paid.room.toFixed(2)}, charges ${paid.charges.toFixed(2)}) for ${target.guestName} via ${method}`);
+    appendLog(`Settle: Guest ${target.guestName} paid $${amount.toFixed(2)}. Updated status on room ${target.details}.`);
   };
+
+  const handlePayBookingAccommodation = (id: string, amount: number, method: string, currency: string, viaTill = false) =>
+    recordFolioPayment(id, { room: amount, charges: 0 }, method, currency, viaTill);
 
   const handleSettleWholeFolio = (bookingId: string, paymentMethod: string, currency: string) => {
     const bookingMatch = bookings.find(b => b.id === bookingId);
-    if (bookingMatch) {
-      const balance = bookingMatch.totalPriceUSD - (bookingMatch.payoutAmount || 0);
-      if (balance > 0) {
-        handlePayBookingAccommodation(bookingId, balance, paymentMethod, currency);
-      } else {
-        appendLog(`Settle Attempt: Guest ${bookingMatch.guestName} folio is already fully settled.`);
-      }
+    if (!bookingMatch) return;
+    const folio = folioOf(bookingMatch, liveOrders, invoices);
+    if (folio.balance > 0) {
+      recordFolioPayment(bookingId, { room: folio.roomDue, charges: folio.chargesDue }, paymentMethod, currency);
+    } else {
+      appendLog(`Settle Attempt: Guest ${bookingMatch.guestName} folio is already fully settled.`);
     }
   };
 
@@ -1084,7 +1089,7 @@ export default function App() {
                     onUpdateBookingDetails={handleUpdateBookingDetails}
                     onUpdateBookingStatus={handleUpdateBookingStatus}
                     onAddMessage={appendLog}
-                    onPayBookingAccommodation={handlePayBookingAccommodation}
+                    onPayBookingAccommodation={(id, amount, method, currency) => handlePayBookingAccommodation(id, amount, method, currency, true)}
                   />
                 )}
 
@@ -1103,6 +1108,7 @@ export default function App() {
 
                 {activeTab === 'sales' && (
                   <Sales
+                    company={company}
                     orders={orders}
                     onVoid={(id, body) => handleSaleAction(id, 'void', body)}
                     onReturn={(id, body) => handleSaleAction(id, 'return', body)}
@@ -1169,13 +1175,18 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'reports' && (
+                  <Reports data={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, sessions: posSessions, quotations, staff }} company={company} />
+                )}
+
                 {activeTab === 'analytics' && (
                   <Analytics 
+                    reportData={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, sessions: posSessions, quotations, staff }}
+                    company={company}
                     revenueTrend={revenueTrend}
                     invoices={invoices}
                     bookings={bookings}
                     orders={liveOrders}
-                    onTriggerNotificationLog={handleTriggerNotificationLog}
                     onAddMessage={appendLog}
                   />
                 )}

@@ -1,4 +1,5 @@
 import { GuestBooking, BillingInvoice, RevenueTrendPoint, StaffSchedule, POSOrder } from './types';
+import { daysBetween, revenueEntries } from './revenue';
 
 // Record ids must not collide across computers. getRandomValues also works on plain-HTTP LAN addresses.
 export function uid(prefix: string): string {
@@ -30,51 +31,6 @@ export function exportToCSV(data: any[], filename: string) {
   link.click();
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-// Simulated PDF generator - displays a highly polished overlay of the PDF report that can be printed trigger and downloaded
-export interface SimulatedPDF {
-  title: string;
-  subtitle: string;
-  preparedFor: string;
-  preparedBy: string;
-  date: string;
-  sections: {
-    heading: string;
-    columns: string[];
-    rows: string[][];
-  }[];
-  summaryItems: { label: string; value: string }[];
-}
-
-export function generateRevenueReportPDF(trends: RevenueTrendPoint[], totalRev: number, resortName: string): SimulatedPDF {
-  return {
-    title: `DAILY REVENUE TREND DESIGN ANALYSIS REPORT`,
-    subtitle: `${resortName} - Executive Board Report`,
-    preparedFor: `The Board of Directors`,
-    preparedBy: `The Crescent Finance Committee`,
-    date: new Date().toLocaleDateString(),
-    sections: [
-      {
-        heading: "Daily Fiscal Tracking Trends Breakdown",
-        columns: ["Operational Date", "Accommodation Payout (USD)", "Food & Cafe POS (USD)", "Weddings & Social Events (USD)", "Aggregate Income (USD)"],
-        rows: trends.map(t => [
-          t.date,
-          `$${t.accommodationRevUSD.toLocaleString()}`,
-          `$${t.posRevUSD.toLocaleString()}`,
-          `$${t.eventsRevUSD.toLocaleString()}`,
-          `$${t.totalRevUSD.toLocaleString()}`
-        ])
-      }
-    ],
-    summaryItems: [
-      { label: "Period Duration", value: `7 Active Calendar Days` },
-      { label: "Cumulative Accommodation Income", value: `$${trends.reduce((sum, t) => sum + t.accommodationRevUSD, 0).toLocaleString()}` },
-      { label: "Cumulative Retail & Cafe POS", value: `$${trends.reduce((sum, t) => sum + t.posRevUSD, 0).toLocaleString()}` },
-      { label: "Cumulative Venue Hire & Socials", value: `$${trends.reduce((sum, t) => sum + t.eventsRevUSD, 0).toLocaleString()}` },
-      { label: "AGGREGATE FISCAL TURNOVER", value: `$${totalRev.toLocaleString()}` }
-    ]
-  };
 }
 
 // Auto Host Notification triggers
@@ -119,91 +75,24 @@ export function triggerInvoiceNotification(invoice: BillingInvoice, resortName: 
   };
 }
 
-// ---------------------------------------------------------------------------
-// Real daily revenue trend, derived from recorded POS orders, bookings and invoices.
-//  - POS orders count on the day they were rung (suite payments rung through the POS are
-//    skipped because the booking total already covers them).
-//  - Non-cancelled bookings are recognised evenly across their service dates, and only for
-//    days up to today (revenue not yet earned is left out).
-//  - Fully paid invoice "Extra Service" lines count on the invoice date.
-// Series: Suites = Accommodation bookings. F&B = all POS orders + Meals/Cafe/Restaurant/Boma
-// bookings. Events = Conferencing/Weddings/Parties/Photo Shoot/Pool/Mini Island bookings + extras.
-// ---------------------------------------------------------------------------
-const FB_BOOKING_TYPES = ['Meals', 'Cafe', 'Restaurant', 'Boma'];
-
-function isoDay(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
-function daysBetween(start: string, end: string): string[] {
-  const out: string[] = [];
-  const s = new Date(`${start}T00:00:00Z`);
-  const e = new Date(`${end}T00:00:00Z`);
-  if (isNaN(s.getTime()) || isNaN(e.getTime())) return out;
-  for (let d = s; d <= e; d = new Date(d.getTime() + 86400000)) out.push(isoDay(d));
-  return out;
-}
-
-export function computeRevenueTrend(
-  orders: POSOrder[],
-  bookings: GuestBooking[],
-  invoices: BillingInvoice[],
-  today: string = isoDay(new Date())
-): RevenueTrendPoint[] {
+// Daily totals for the dashboard and analytics charts; see revenue.ts for what is counted.
+// Series: Suites = Accommodation bookings. F&B = all POS orders + Meals/Cafe/Restaurant/Boma bookings.
+// Events = the other bookings plus paid extra services.
+export function computeRevenueTrend(orders: POSOrder[], bookings: GuestBooking[], invoices: BillingInvoice[], today?: string): RevenueTrendPoint[] {
   const byDay: Record<string, { acc: number; pos: number; events: number }> = {};
-  const bucket = (day: string) => (byDay[day] = byDay[day] || { acc: 0, pos: 0, events: 0 });
-
-  orders.forEach(o => {
-    if (o.items.length > 0 && o.items.every(i => i.posItem.id.startsWith('ACC-'))) return;
-    const day = o.timestamp.slice(0, 10);
-    if (day > today) return;
-    bucket(day).pos += o.totalPriceUSD;
-  });
-
-  bookings.forEach(b => {
-    if (b.status === 'Cancelled') return;
-    const isStay = b.bookingType === 'Accommodation';
-    // A stay is charged per night (checkout day excluded); other services span start..end inclusive
-    const lastDay = isStay && b.endDate > b.startDate
-      ? isoDay(new Date(new Date(`${b.endDate}T00:00:00Z`).getTime() - 86400000))
-      : b.endDate;
-    const days = daysBetween(b.startDate, lastDay >= b.startDate ? lastDay : b.startDate);
-    if (days.length === 0) return;
-    // Split in whole cents (leftover cents go to the first days) so the days add up exactly
-    const totalCents = Math.round(b.totalPriceUSD * 100);
-    const baseCents = Math.floor(totalCents / days.length);
-    const extraCents = totalCents - baseCents * days.length;
-    const key = isStay ? 'acc' : FB_BOOKING_TYPES.includes(b.bookingType) ? 'pos' : 'events';
-    days.forEach((day, idx) => {
-      if (day > today) return;
-      bucket(day)[key] += (baseCents + (idx < extraCents ? 1 : 0)) / 100;
-    });
-  });
-
-  invoices.forEach(inv => {
-    if (inv.paymentStatus !== 'Fully Paid') return;
-    const day = inv.timestamp.slice(0, 10);
-    if (day > today) return;
-    const extras = inv.items.filter(it => it.source === 'Extra Service').reduce((s, it) => s + it.amountUSD, 0);
-    if (extras > 0) bucket(day).events += extras;
-  });
-
+  for (const entry of revenueEntries(orders, bookings, invoices, today)) {
+    (byDay[entry.date] ||= { acc: 0, pos: 0, events: 0 })[entry.segment] += entry.amount;
+  }
   const activeDays = Object.keys(byDay).sort();
   if (activeDays.length === 0) return [];
 
   // Continuous daily series from the first to the latest day with revenue (max one year back)
   const last = activeDays[activeDays.length - 1];
-  const yearBack = isoDay(new Date(new Date(`${last}T00:00:00Z`).getTime() - 364 * 86400000));
+  const yearBack = new Date(Date.parse(`${last}T00:00:00Z`) - 364 * 86400000).toISOString().slice(0, 10);
   const first = activeDays[0] < yearBack ? yearBack : activeDays[0];
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return daysBetween(first, last).map(date => {
     const v = byDay[date] || { acc: 0, pos: 0, events: 0 };
-    return {
-      date,
-      accommodationRevUSD: r2(v.acc),
-      posRevUSD: r2(v.pos),
-      eventsRevUSD: r2(v.events),
-      totalRevUSD: r2(v.acc + v.pos + v.events)
-    };
+    return { date, accommodationRevUSD: r2(v.acc), posRevUSD: r2(v.pos), eventsRevUSD: r2(v.events), totalRevUSD: r2(v.acc + v.pos + v.events) };
   });
 }

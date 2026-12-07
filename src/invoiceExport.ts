@@ -13,7 +13,8 @@ const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: '2
 const LOGO_WIDTH = 55; // mm
 
 // One A4 tax invoice per invoice
-export function buildInvoicePdf(invoices: BillingInvoice[], company: CompanySettings): jsPDF {
+// earlierFor: US dollars already paid toward an invoice before it was settled
+export function buildInvoicePdf(invoices: BillingInvoice[], company: CompanySettings, earlierFor: (invoice: BillingInvoice) => number = () => 0): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const left = 15;
   const right = 195;
@@ -86,6 +87,11 @@ export function buildInvoicePdf(invoices: BillingInvoice[], company: CompanySett
     if (inv.taxUSD > 0) total(`VAT (${invoiceVatRate(inv)}%)`, money(amounts.tax));
     if (inv.discountUSD > 0) total('Discount', `-${money(amounts.discount)}`);
     total(`Total (${currency})`, money(amounts.total), true);
+    const earlier = Math.round(earlierFor(inv) * rate * 100) / 100;
+    if (earlier > 0) {
+      total('Paid earlier', `-${money(earlier)}`);
+      total(inv.paymentStatus === 'Fully Paid' ? 'Received on settlement' : 'Balance due', money(amounts.total - earlier), true);
+    }
     if (currency !== 'USD') {
       total('USD equivalent', money(inv.totalUSD));
       total('Rate per USD', String(Number(rate.toFixed(4))));

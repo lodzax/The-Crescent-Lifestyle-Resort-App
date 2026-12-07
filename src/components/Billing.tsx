@@ -27,6 +27,7 @@ import * as XLSX from 'xlsx';
 import { buildInvoicePdf, buildInvoiceWorkbook } from '../invoiceExport';
 import CompanyDetails from './CompanyDetails';
 import TenderPanel from './TenderPanel';
+import { paidEarlier } from '../folio';
 import { LOGO_BW } from '../logo';
 import { cents, TILL_CURRENCIES } from '../saleMoney';
 import { CompanySettings } from '../company';
@@ -188,12 +189,17 @@ export default function Billing({
   const amounts = selectedInvoice ? invoiceAmounts(selectedInvoice, sale.rate) : { lines: [] as number[], subtotal: 0, tax: 0, discount: 0, total: 0 };
   const billed = (n: number) => formatAmount(n, sale.currency);
 
-  // Cash handed over. It is cleared if the invoice, its currency or its total changes.
-  const tenderKey = `${selectedId}|${sale.currency}|${amounts.total}`;
+  // Anything already paid toward the room at the till or on the Guest Ledger comes off what is due
+  const earlierUSD = selectedInvoice ? paidEarlier(selectedInvoice, bookings, invoices) : 0;
+  const earlier = cents(earlierUSD * sale.rate);
+  const due = cents(amounts.total - earlier);
+
+  // Cash handed over. It is cleared if the invoice, its currency or the amount due changes.
+  const tenderKey = `${selectedId}|${sale.currency}|${due}`;
   const [tender, setTender] = useState({ key: '', value: '' });
   const tendered = tender.key === tenderKey ? tender.value : '';
   const payingCash = methodChoice === 'Cash' && !!selectedInvoice && selectedInvoice.paymentStatus !== 'Fully Paid';
-  const cashShort = payingCash && !(tendered !== '' && Number(tendered) >= amounts.total);
+  const cashShort = payingCash && !(tendered !== '' && Number(tendered) >= due);
   const cashRates = rates.filter(r => TILL_CURRENCIES.includes(r.code) || r.code === sale.currency);
 
   // Finalize settlement
@@ -202,10 +208,10 @@ export default function Billing({
     
     // update status to fully paid
     onPayInvoice(selectedInvoice.id, methodChoice, payingCash
-      ? { amountTendered: cents(Number(tendered)), changeDue: cents(Number(tendered) - amounts.total) }
+      ? { amountTendered: cents(Number(tendered)), changeDue: cents(Number(tendered) - due) }
       : undefined);
     const currency = sale.currency;
-    const conTotal = amounts.total;
+    const conTotal = due;
 
     // Auto Dispatch Notification
     const alertConfirmation = {
@@ -228,7 +234,7 @@ export default function Billing({
     if (list.length === 0) return;
     const label = list.length === 1 ? list[0].invoiceNumber : `Invoices_${new Date().toISOString().slice(0, 10)}`;
     const file = `Crescent_${label.replace(/[^A-Za-z0-9_-]+/g, '_')}.${format}`;
-    if (format === 'pdf') buildInvoicePdf(list, company).save(file);
+    if (format === 'pdf') buildInvoicePdf(list, company, inv => paidEarlier(inv, bookings, invoices)).save(file);
     else XLSX.writeFile(buildInvoiceWorkbook(list, company), file);
     onAddMessage(`Exported ${list.length} invoice(s) to ${file}.`);
   };
@@ -598,6 +604,10 @@ export default function Billing({
                 <span>Total ({sale.currency})</span>
                 <span>{billed(amounts.total)}</span>
               </div>
+              {earlier > 0 && (<>
+                <div className="flex justify-between text-slate-600"><span>Paid earlier</span><span>-{billed(earlier)}</span></div>
+                <div className="flex justify-between font-bold text-slate-900"><span>{selectedInvoice.paymentStatus === 'Fully Paid' ? 'Received on settlement' : 'Balance due'}</span><span>{billed(due)}</span></div>
+              </>)}
               {selectedInvoice.paymentStatus === 'Fully Paid' && selectedInvoice.amountTendered !== undefined && (<>
                 <div className="flex justify-between text-slate-600"><span>Amount tendered</span><span>{billed(selectedInvoice.amountTendered)}</span></div>
                 <div className="flex justify-between font-bold text-emerald-700"><span>Change</span><span>{billed(selectedInvoice.changeDue || 0)}</span></div>
@@ -612,7 +622,7 @@ export default function Billing({
                     {cashRates.map(r => <option key={r.code} value={r.code}>{r.code} - {r.name}</option>)}
                   </select>
                 </label>
-                <TenderPanel total={amounts.total} currency={sale.currency} value={tendered} onChange={value => setTender({ key: tenderKey, value })} />
+                <TenderPanel total={due} currency={sale.currency} value={tendered} onChange={value => setTender({ key: tenderKey, value })} />
               </div>
             )}
 
@@ -621,11 +631,11 @@ export default function Billing({
               <div className="space-y-0.5">
                 <span className="text-[11px] text-indigo-100 block">{selectedInvoice.paymentStatus === 'Fully Paid' ? 'Paid in' : 'Amount due'}</span>
                 <div className="flex items-baseline gap-1 pt-0.5">
-                  <span className="text-md font-bold">{billed(amounts.total)}</span>
+                  <span className="text-md font-bold">{billed(selectedInvoice.paymentStatus === 'Fully Paid' ? amounts.total : due)}</span>
                   <span className="text-[11px] font-bold ml-1">{sale.currency}</span>
                 </div>
                 {sale.currency !== 'USD' && (
-                  <p className="text-[11px] text-indigo-100 font-bold">USD {selectedInvoice.totalUSD.toFixed(2)} at {Number(sale.rate.toFixed(4))}</p>
+                  <p className="text-[11px] text-indigo-100 font-bold">USD {(selectedInvoice.paymentStatus === 'Fully Paid' ? selectedInvoice.totalUSD : selectedInvoice.totalUSD - earlierUSD).toFixed(2)} at {Number(sale.rate.toFixed(4))}</p>
                 )}
               </div>
 

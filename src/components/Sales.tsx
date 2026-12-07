@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
-import { TrendingUp, ChevronDown, ChevronRight, Ban, Undo2, CheckCircle2 } from 'lucide-react';
+import { TrendingUp, ChevronDown, ChevronRight, Ban, Undo2, CheckCircle2, Download, FileSpreadsheet } from 'lucide-react';
 import { POSOrder } from '../types';
 import { formatAmount } from '../invoiceMoney';
 import { lineAmount, saleOf } from '../saleMoney';
 import { SaleState, TERMINALS, isStayPayment, returnValue, returnableQuantity, returnedQuantity, saleAmounts, saleState, terminalOf } from '../sales';
 import SalesFilters, { filterInput, useSalesFilters } from './SalesFilters';
 import Pagination, { usePagination } from './Pagination';
+import { CompanySettings } from '../company';
+import { salesReport } from '../reports';
+import { downloadReportPdf, downloadReportXlsx } from '../reportPdf';
 
 interface Props {
   orders: POSOrder[];
+  company: CompanySettings;
   onVoid: (orderId: string, body: { reason: string; restock: boolean }) => Promise<void>;
   onReturn: (orderId: string, body: { reason: string; restock: boolean; items: { line: number; quantity: number }[] }) => Promise<void>;
 }
@@ -23,7 +27,7 @@ const usd = (n: number) => formatAmount(n, 'USD');
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 const sum = (orders: POSOrder[], pick: (o: POSOrder) => number) => orders.reduce((s, o) => s + pick(o), 0);
 
-export default function Sales({ orders, onVoid, onReturn }: Props) {
+export default function Sales({ orders, company, onVoid, onReturn }: Props) {
   const filters = useSalesFilters('today');
   const [state, setState] = useState<'All' | SaleState>('All');
   const [openId, setOpenId] = useState('');
@@ -42,6 +46,11 @@ export default function Sales({ orders, onVoid, onReturn }: Props) {
     (state === 'All' || saleState(o) === state) &&
     (!filters.q || [o.orderNumber, o.customerName, o.tableOrRoom, o.soldBy, ...o.items.map(i => i.posItem.name)].some(v => (v || '').toLowerCase().includes(filters.q))))
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  // Exports hold every sale that matches the filters, not just the page on screen
+  const exportSales = (download: typeof downloadReportPdf) => {
+    const applied = [filters.terminal !== 'All' && filters.terminal, state !== 'All' && state, filters.q && `search "${filters.search.trim()}"`].filter(Boolean).join(', ');
+    download(salesReport(list, { from: filters.from, to: filters.to }, applied), company);
+  };
   const pg = usePagination(list, `${filters.key}|${state}`, 'crescent_page_sales');
 
   const selected = filters.terminal === 'All' ? period : period.filter(o => terminalOf(o) === filters.terminal);
@@ -106,6 +115,16 @@ export default function Sales({ orders, onVoid, onReturn }: Props) {
             {Object.keys(STATE_STYLE).map(s => <option key={s} value={s}>{s}</option>)}
           </select>
         </SalesFilters>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span className="text-xs text-slate-500">Export {list.length} sale(s):</span>
+          <button type="button" disabled={list.length === 0} onClick={() => exportSales(downloadReportPdf)} className="text-xs font-bold flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand-800 text-gold-100 hover:bg-brand-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+            <Download className="h-3.5 w-3.5" /> PDF
+          </button>
+          <button type="button" disabled={list.length === 0} onClick={() => exportSales(downloadReportXlsx)} className="text-xs font-bold flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+            <FileSpreadsheet className="h-3.5 w-3.5" /> Excel
+          </button>
+        </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           {totals.map(t => (

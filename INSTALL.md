@@ -5,7 +5,7 @@
 - **Clients:** any computer or tablet on the same network with a current web browser.
 
 ## Server
-1. Run `CrescentServerSetup-1.4.0.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
+1. Run `CrescentServerSetup-1.5.0.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
    may warn: choose **More info > Run anyway**.
 2. Enter the first administrator's name, email and password, and the web port (default 8080).
 3. When it finishes, open **Client addresses** to see what the other computers should type.
@@ -18,8 +18,8 @@ Enter stock counts under Inventory, add staff to the roster and create accounts 
 ## Clients
 Open `http://SERVER-NAME:8080` in a browser, or install a shortcut:
 
-- **Windows:** run `CrescentClientSetup-1.4.0.exe`.
-- **Linux:** run `bash CrescentClientSetup-1.4.0.sh` and enter the server when asked (or pass
+- **Windows:** run `CrescentClientSetup-1.5.0.exe`.
+- **Linux:** run `bash CrescentClientSetup-1.5.0.sh` and enter the server when asked (or pass
   `--server 192.168.1.10 --port 8080`). Use `sudo` to install for every user. `--uninstall` removes it.
 
 ## Receipt printer (POS-80C, 80mm)

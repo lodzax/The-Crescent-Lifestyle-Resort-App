@@ -13,11 +13,13 @@ import {
   ChevronRight,
   Sparkles,
   Search,
-  BookOpen,
-  FileSpreadsheet
+  BookOpen
 } from 'lucide-react';
-import { jsPDF } from 'jspdf';
-import * as XLSX from 'xlsx';
+import ReportPreview from './ReportPreview';
+import { ReportData, Period, dailyRevenueReport, consolidatedReport } from '../reports';
+import { Report } from '../reportPdf';
+import { CompanySettings } from '../company';
+import { localDay } from '../sales';
 import { 
   ResponsiveContainer, 
   LineChart, 
@@ -29,7 +31,7 @@ import {
   Legend 
 } from 'recharts';
 import { RevenueTrendPoint, BillingInvoice, GuestBooking, POSOrder } from '../types';
-import { exportToCSV, generateRevenueReportPDF, computeRevenueTrend, uid } from '../utils';
+import { exportToCSV, computeRevenueTrend } from '../utils';
 import { Search as SearchIcon, X as XIcon } from 'lucide-react';
 
 interface AnalyticsProps {
@@ -37,8 +39,9 @@ interface AnalyticsProps {
   invoices: BillingInvoice[];
   bookings: GuestBooking[];
   orders: POSOrder[];
+  reportData: ReportData;
+  company: CompanySettings;
 
-  onTriggerNotificationLog: (log: any) => void;
   onAddMessage: (msg: string) => void;
 }
 
@@ -47,8 +50,9 @@ export default function Analytics({
   invoices, 
   bookings, 
   orders,
+  reportData,
+  company,
 
-  onTriggerNotificationLog, 
   onAddMessage 
 }: AnalyticsProps) {
   
@@ -157,16 +161,12 @@ export default function Analytics({
     return { rows, max: Math.max(1, ...rows.map(r => r.total)) };
   }, [filtered]);
 
-  // PDF Preview state
-  const [pdfReportData, setPdfReportData] = useState<any>(null);
-
   // Total summary aggregates
   // Summary cards follow the selected period; the report exports cover the full history
   const rawSumAccommodation = chartData.reduce((sum, t) => sum + t.accommodationRevUSD, 0);
   const rawSumPOS = chartData.reduce((sum, t) => sum + t.posRevUSD, 0);
   const rawSumEvents = chartData.reduce((sum, t) => sum + t.eventsRevUSD, 0);
   const grossTotalRev = rawSumAccommodation + rawSumPOS + rawSumEvents;
-  const fullHistoryRev = revenueTrend.reduce((sum, t) => sum + t.totalRevUSD, 0);
 
   // Percentage allocations helpers
   const pct = (n: number) => (grossTotalRev > 0 ? Math.round((n / grossTotalRev) * 100) : 0);
@@ -187,153 +187,17 @@ export default function Analytics({
     onAddMessage("Financial trend spreadsheet downloaded for bookkeeping records.");
   };
 
-  // PDF report builder trigger
-  const handlePDFAnalyticsTrigger = () => {
-    const doc = generateRevenueReportPDF(revenueTrend, fullHistoryRev, "The Crescent Lifestyle Resort");
-    setPdfReportData(doc);
-    onAddMessage("Board ready Executive PDF analytics report loaded.");
-  };
-
-  // Real PDF & Excel generation and download handler
-  const handleRealPdfAndExcelDownload = () => {
+  // Report previews cover the period chosen on the chart; downloads are inside the preview
+  const [preview, setPreview] = useState<Report | null>(null);
+  const showReport = (build: (data: ReportData, period: Period) => Report) => {
+    const days = dateRange === 'Last 7 Days' ? 7 : dateRange === 'Quarter' ? 90 : 30;
+    const to = localDay(new Date().toISOString());
+    const from = localDay(new Date(Date.now() - (days - 1) * 86400000).toISOString());
     try {
-      // 1. Generate & download active Excel file using 'xlsx'
-      const excelData = revenueTrend.map((t) => ({
-        "Date": t.date,
-        "Suites Revenue (USD)": t.accommodationRevUSD,
-        "F&B Dining Revenue (USD)": t.posRevUSD,
-        "Events Revenue (USD)": t.eventsRevUSD,
-        "Total Daily Revenue (USD)": t.totalRevUSD,
-      }));
-
-      const ws = XLSX.utils.json_to_sheet(excelData);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Revenue Trends");
-      
-      // Auto-fit column widths
-      ws['!cols'] = [
-        { wch: 15 },
-        { wch: 22 },
-        { wch: 22 },
-        { wch: 22 },
-        { wch: 25 }
-      ];
-
-      XLSX.writeFile(wb, `The_Crescent_Revenue_Trends_${new Date().toISOString().slice(0,10)}.xlsx`);
-
-      // 2. Generate & download active PDF report using 'jspdf'
-      const doc = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      // Designing beautiful layout in PDF
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(18);
-      doc.setTextColor(15, 23, 42); // slate 900
-      doc.text("The Crescent Lifestyle Resort", 14, 20);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(71, 85, 105); // slate 600
-      doc.text("Daily Fiscal Trends & Revenue Segmentation breakdown", 14, 26);
-      
-      doc.setDrawColor(226, 232, 240); // slate 200
-      doc.line(14, 30, 196, 30);
-
-      // Meta credentials block
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(100, 116, 139); // slate 500
-      doc.text(`Prepared: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`, 14, 36);
-      doc.text(`Auditor Signature: Crescent Automated Billing Port v2.1`, 110, 36);
-      doc.text("Recipient Entity: The Board of Directors", 14, 42);
-      doc.text("Fidelity Class: HIGH CONFIGURATION LEDGER", 110, 42);
-
-      doc.line(14, 46, 196, 46);
-
-      // Table Header definitions
-      let y = 52;
-      doc.setFillColor(15, 118, 110); // indigo-700
-      doc.rect(14, y, 182, 8, "F");
-      
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9.5);
-      doc.setTextColor(255, 255, 255); // White
-      doc.text("Date", 16, y + 5.5);
-      doc.text("Suites Rev (USD)", 48, y + 5.5);
-      doc.text("F&B Rev (USD)", 88, y + 5.5);
-      doc.text("Events Rev (USD)", 128, y + 5.5);
-      doc.text("Total Rev (USD)", 164, y + 5.5);
-
-      y += 8;
-      
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(51, 65, 85); // slate 700
-
-      const pdfTrend = revenueTrend.slice(-30);
-      pdfTrend.forEach((t) => {
-        doc.line(14, y, 196, y);
-        doc.text(t.date, 16, y + 5.5);
-        doc.text(`$${t.accommodationRevUSD.toLocaleString()}`, 48, y + 5.5);
-        doc.text(`$${t.posRevUSD.toLocaleString()}`, 88, y + 5.5);
-        doc.text(`$${t.eventsRevUSD.toLocaleString()}`, 128, y + 5.5);
-        doc.text(`$${t.totalRevUSD.toLocaleString()}`, 164, y + 5.5);
-        y += 8;
-      });
-
-      doc.line(14, y, 196, y);
-
-      // Calculations totals card box
-      y += 6;
-      doc.setFillColor(15, 23, 42); // slate 900
-      doc.rect(14, y, 182, 38, "F");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9.5);
-      doc.setTextColor(45, 212, 191); // indigo-400
-      doc.text("CUMULATIVE LEDGER TOTALS SUMMARY", 18, y + 7);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(226, 232, 240); // slate 200
-      
-      const totalAcc = pdfTrend.reduce((sum, t) => sum + t.accommodationRevUSD, 0);
-      const totalFB = pdfTrend.reduce((sum, t) => sum + t.posRevUSD, 0);
-      const totalEvents = pdfTrend.reduce((sum, t) => sum + t.eventsRevUSD, 0);
-      const grandTotal = totalAcc + totalFB + totalEvents;
-
-      doc.text(`Suites Cumulative Total:`, 18, y + 14);
-      doc.text(`$${totalAcc.toLocaleString()} USD`, 130, y + 14);
-
-      doc.text(`F&B Dining Cumulative Total:`, 18, y + 20);
-      doc.text(`$${totalFB.toLocaleString()} USD`, 130, y + 20);
-
-      doc.text(`Conferences & Venue Hire cumulative:`, 18, y + 26);
-      doc.text(`$${totalEvents.toLocaleString()} USD`, 130, y + 26);
-
-      doc.setFont("helvetica", "bold");
-      doc.setTextColor(255, 255, 255); // White
-      doc.text(`AGGREGATE ACCRETED TURN-OVER (NET):`, 18, y + 32);
-      doc.text(`$${grandTotal.toLocaleString()} USD`, 130, y + 32);
-
-      // Save PDF file
-      doc.save(`The_Crescent_Revenue_Trends_${new Date().toISOString().slice(0,10)}.pdf`);
-
-      onTriggerNotificationLog({
-        id: uid('SYS'),
-        title: "Financial Downloads Completed",
-        description: "Your official real PDF & Excel document pack downloaded successfully.",
-        type: "Success",
-        time: new Date().toLocaleTimeString()
-      });
-
-      onAddMessage("Corporate financial trends real PDF & real Excel sheets generated and downloaded successfully.");
+      setPreview(build(reportData, { from, to }));
     } catch (e: any) {
       console.error(e);
-      onAddMessage(`Failed to produce physical records: ${e.message}`);
+      onAddMessage(`Failed to produce the report: ${e.message}`);
     }
   };
 
@@ -347,12 +211,20 @@ export default function Analytics({
           <p className="text-sm text-white/85">Corporate accounting parameters, financial audits and trends tracker</p>
         </div>
 
-        <div className="flex items-center gap-2 self-start md:self-auto text-xs">
-          <button 
-            onClick={handlePDFAnalyticsTrigger}
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto text-xs">
+          <button
+            type="button"
+            onClick={() => showReport(dailyRevenueReport)}
             className="p-1.5 px-3 bg-slate-50 border border-slate-200 text-slate-900 hover:bg-slate-100 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            Review Executive PDF
+            Daily Revenue Trend Report
+          </button>
+          <button
+            type="button"
+            onClick={() => showReport(consolidatedReport)}
+            className="p-1.5 px-3 bg-gold-300 text-brand-900 hover:bg-gold-200 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            Consolidated Revenue Analysis
           </button>
           
           <button 
@@ -361,103 +233,10 @@ export default function Analytics({
           >
             <Download className="h-3.5 w-3.5" /> Export Excel Formats
           </button>
-          <button 
-            type="button"
-            onClick={handleRealPdfAndExcelDownload}
-            className="p-1.5 px-3 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-lg font-bold flex items-center gap-1.5 cursor-pointer shadow-sm ring-1 ring-amber-500"
-            title="Download actual PDF Document and Excel Spreadsheet files"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-amber-100" /> Download PDF & Excel Pack
-          </button>
         </div>
       </div>
 
-      {/* PDF report simulation overlay panel */}
-      {pdfReportData && (
-        <div className="fixed inset-0 bg-slate-950/70 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-fade-in">
-          <div className="bg-white rounded-lg border border-slate-250 w-full max-w-2xl p-5 space-y-4 overflow-y-auto max-h-[90vh] shadow-2xl">
-            <div className="flex justify-between items-start border-b border-slate-100 pb-3">
-              <div>
-                <span className="text-[11px] font-bold text-indigo-650 block font-bold text-indigo-600">The Crescent Board Report v2.0</span>
-                <h3 className="text-md font-bold text-slate-900 mt-1">{pdfReportData.title}</h3>
-                <p className="text-xs text-slate-400 mt-0.5">{pdfReportData.subtitle}</p>
-              </div>
-              <button 
-                onClick={() => setPdfReportData(null)}
-                className="text-xs font-bold bg-slate-100 p-1 px-1.5 rounded-lg text-slate-700 hover:bg-slate-200 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-
-            {/* Meta tags */}
-            <div className="grid grid-cols-2 p-3 bg-slate-50 border border-slate-150 rounded-lg text-[13px] gap-2">
-              <div>
-                <span className="text-slate-400 block text-[11px]">ISSUED ENTITY:</span>
-                <span className="text-slate-900 font-bold">{pdfReportData.preparedFor}</span>
-              </div>
-              <div className="text-right">
-                <span className="text-slate-400 block text-[11px]">Signatory Officer:</span>
-                <span className="text-slate-900 font-bold">{pdfReportData.preparedBy}</span>
-                <span className="text-xs text-slate-400 block mt-0.5">{pdfReportData.date}</span>
-              </div>
-            </div>
-
-            {/* Table */}
-            {pdfReportData.sections.map((sec: any, sIdx: number) => (
-              <div key={sIdx} className="space-y-1.5">
-                <h4 className="text-xs font-bold text-indigo-850">{sec.heading}</h4>
-                <div className="border border-slate-200 rounded-lg overflow-hidden">
-                  <table className="w-full text-left text-[11px]">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-bold">
-                        {sec.columns.map((col: string, cIdx: number) => (
-                          <th key={cIdx} className="p-2 font-bold">{col}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-150">
-                      {sec.rows.map((row: string[], rIdx: number) => (
-                        <tr key={rIdx} className="text-slate-700 hover:bg-slate-55">
-                          {row.map((cell: string, ceIdx: number) => (
-                            <td key={ceIdx} className="p-2">{cell}</td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ))}
-
-            {/* Calculations totals list */}
-            <div className="space-y-1.5 pt-3 border-t border-slate-105">
-              <h4 className="text-[11px] font-bold text-slate-450">Secured Ledger Calculations</h4>
-              <div className="bg-indigo-600 text-white p-3.5 rounded-lg space-y-1 text-[11px]">
-                {pdfReportData.summaryItems.map((item: any, iIdx: number) => (
-                  <div key={iIdx} className="flex justify-between items-center py-1 border-b border-slate-800/40 last:border-0 last:pt-1.5 last:text-xs last:font-bold">
-                    <span className="text-slate-450">{item.label}</span>
-                    <span className="text-indigo-400 font-bold">{item.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Print trigger button */}
-            <div className="flex justify-end gap-3 pt-1">
-              <button
-                onClick={() => {
-                  window.print();
-                  onAddMessage("Printed reporting node triggered successfully.");
-                }}
-                className="text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg flex items-center gap-1.5"
-              >
-                Trigger System Print Dialog
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {preview && <ReportPreview report={preview} company={company} onClose={() => setPreview(null)} />}
 
       {/* Live search & filters */}
       <div className="bg-white p-3 rounded-xl border border-slate-200/70 shadow-sm space-y-2">

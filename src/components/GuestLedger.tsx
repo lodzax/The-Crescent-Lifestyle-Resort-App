@@ -27,6 +27,7 @@ import { effectiveVatRate, vatIncluded } from '../vat';
 import CompanyDetails from './CompanyDetails';
 import { LOGO_BW } from '../logo';
 import { CompanySettings } from '../company';
+import { folioOf } from '../folio';
 
 interface GuestLedgerProps {
   company: CompanySettings;
@@ -84,48 +85,30 @@ export default function GuestLedger({ company,
 
   // Compile guest statistics
   const metrics = useMemo(() => {
-    const checkedIn = bookings.filter(b => b.status === 'Confirmed');
-    const totalDue = checkedIn.reduce((sum, b) => {
-      // accommodation fee
-      let total = b.totalPriceUSD;
-      // pos dining orders billed to room
-      const roomOrders = orders.filter(o => o.guestBookingId === b.id);
-      const ordersSum = roomOrders.reduce((s, o) => s + o.totalPriceUSD, 0);
-      return sum + total + ordersSum;
-    }, 0);
-
-    const totalPaid = checkedIn.reduce((sum, b) => {
-      return sum + (b.payoutAmount || 0);
-    }, 0);
-
+    const folios = bookings.filter(b => b.status === 'Confirmed').map(b => folioOf(b, orders, invoices));
     return {
-      activeCheckIns: checkedIn.length,
-      outstandingFolioUSD: Math.max(0, totalDue - totalPaid),
-      totalCollectedUSD: totalPaid
+      activeCheckIns: folios.length,
+      outstandingFolioUSD: folios.reduce((sum, f) => sum + f.balance, 0),
+      totalCollectedUSD: folios.reduce((sum, f) => sum + f.paid, 0)
     };
-  }, [bookings, orders]);
+  }, [bookings, orders, invoices]);
 
   // Expand list data to include calculated folio ledger values
   const guestsLedgerRows = useMemo(() => {
     return bookings.map(b => {
       // Find all dining/cafe POS orders charged to room
       const linkedOrders = orders.filter(o => o.guestBookingId === b.id);
-      const posChargesSum = linkedOrders.reduce((sum, o) => sum + o.totalPriceUSD, 0);
-      
-      const totalAccrued = b.totalPriceUSD + posChargesSum;
-      const settledAmount = b.payoutAmount || 0;
-      const balanceDue = Math.max(0, totalAccrued - settledAmount);
-
+      const folio = folioOf(b, orders, invoices);
       return {
         booking: b,
         linkedOrders,
-        posChargesSum,
-        totalAccrued,
-        settledAmount,
-        balanceDue
+        posChargesSum: folio.charges,
+        totalAccrued: folio.total,
+        settledAmount: folio.paid,
+        balanceDue: folio.balance
       };
     });
-  }, [bookings, orders]);
+  }, [bookings, orders, invoices]);
 
   // Filter the ledger rows (same search & filters as the Dashboard roster)
   const deptOptions = useMemo(() => Array.from(new Set(bookings.map(b => b.bookingType))).sort(), [bookings]);
@@ -511,9 +494,9 @@ export default function GuestLedger({ company,
             {(() => {
               const bMatch = bookings.find(b => b.id === settlementBookingId);
               if (!bMatch) return null;
-              const linked = orders.filter(o => o.guestBookingId === bMatch.id);
-              const posSum = linked.reduce((sum, o) => sum + o.totalPriceUSD, 0);
-              const balanceDue = bMatch.totalPriceUSD + posSum - (bMatch.payoutAmount || 0);
+              const folio = folioOf(bMatch, orders, invoices);
+              const posSum = folio.charges;
+              const balanceDue = folio.balance;
 
               return (
                 <div className="space-y-4 text-xs font-sans">
@@ -527,6 +510,10 @@ export default function GuestLedger({ company,
                     <div className="flex justify-between">
                       <span>Accrued Dining tabs:</span>
                       <span className="">${posSum.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Already paid:</span>
+                      <span>-${folio.paid.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between font-bold text-blue-850 mt-1">
                       <span>Net Balance to pay (USD):</span>
@@ -677,7 +664,7 @@ export default function GuestLedger({ company,
                     </div>
                     <div className="flex justify-between text-xs text-emerald-800 font-bold">
                       <span>AMOUNT PAID:</span>
-                      <span>${(fiscalReceiptBooking.payoutAmount || 0).toFixed(2)}</span>
+                      <span>${folioOf(fiscalReceiptBooking, orders, invoices).paid.toFixed(2)}</span>
                     </div>
                   </>
                 );
@@ -823,7 +810,7 @@ export default function GuestLedger({ company,
                     </div>
                     <div className="flex justify-between text-[13px] text-blue-350 font-bold">
                       <span className="text-slate-400 font-normal">Amount paid:</span>
-                      <span>${(fiscalInvoiceBooking.payoutAmount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
+                      <span>${folioOf(fiscalInvoiceBooking, orders, invoices).paid.toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
                     </div>
                   </div>
                 );
