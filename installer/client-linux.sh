@@ -65,10 +65,29 @@ port="${port:-8080}"
 [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$port))" -ge 1 ] && [ "$((10#$port))" -le 65535 ] || fail "the port must be a number from 1 to 65535"
 url="http://$server:$port"
 
-# Prefer a window without browser toolbars; otherwise use the default browser
+# Some distributions (BigLinux) keep a wrapper script for browsers that are not installed. The wrapper
+# runs /usr/bin/<same name>, so it only counts when that program exists.
+find_browser() {
+  local found
+  found="$(command -v "$1")" || return 1
+  case "$(readlink -f "$found")" in
+    */browser-tweaks*) [ -x "/usr/bin/$1" ] || return 1 ;;
+  esac
+  printf '%s' "$found"
+}
+
+# Prefer a window without browser toolbars: your default browser if it can do that, then any other that can.
+# Otherwise use the default browser.
 launch="xdg-open $url"
-for browser in google-chrome-stable google-chrome chromium chromium-browser microsoft-edge-stable microsoft-edge brave-browser brave vivaldi-stable; do
-  if path="$(command -v "$browser")"; then launch="\"$path\" --app=$url"; break; fi
+default="$(xdg-settings get default-web-browser 2>/dev/null || true)"
+default="${default%.desktop}"
+case "$default" in
+  google-chrome*|chromium*|microsoft-edge*|brave*|vivaldi*) ;;
+  *) default="" ;;
+esac
+for browser in $default google-chrome-stable google-chrome chromium chromium-browser microsoft-edge-stable microsoft-edge \
+  brave-browser brave brave-browser-beta vivaldi-stable vivaldi; do
+  if path="$(find_browser "$browser")"; then launch="\"$path\" --app=$url"; break; fi
 done
 
 mkdir -p "$(dirname "$entry")" "$(dirname "$icon")"
