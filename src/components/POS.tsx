@@ -38,11 +38,12 @@ import { terminalOf } from '../sales';
 import { ZReportModal } from './ZReportView';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
-import { cents, formatMoney, lineAmount, saleOf, ticketTotal, TILL_CURRENCIES } from '../saleMoney';
+import { cents, formatMoney, lineAmount, ticketTotal, TILL_CURRENCIES } from '../saleMoney';
 import TenderPanel from './TenderPanel';
 import ThermalReceipt from './ThermalReceipt';
 import { printReceipt } from '../printReceipt';
-import { effectiveVatRate, vatIncluded } from '../vat';
+import { effectiveVatRate } from '../vat';
+import { buildPosInvoicePdf, posInvoice } from '../posInvoicePdf';
 
 interface POSProps {
   company: CompanySettings;
@@ -63,6 +64,8 @@ interface POSProps {
   onAddMessage: (msg: string) => void;
   onPayBookingAccommodation?: (bookingId: string, amount: number, paymentMethod: string, currency: string) => void;
   sessions: PosSession[];
+  terminals: string[]; // the terminals this user may sell on
+  canEdit: boolean; // may change the menu and guests' stays
   userId: string;
   canCloseAny: boolean; // managers may close a session someone else opened
   onOpenSession: (terminal: string, openingFloat: Record<string, number>) => Promise<void>;
@@ -116,6 +119,8 @@ export default function POS({ company,
   onAddMessage,
   onPayBookingAccommodation,
   sessions,
+  terminals,
+  canEdit,
   userId,
   canCloseAny,
   onOpenSession,
@@ -123,10 +128,13 @@ export default function POS({ company,
 }: POSProps) {
   const [viewMode, setViewMode] = useViewMode('crescent_view_pos');
   // Department Tab Filter (Extended to include Accommodation POS terminal)
-  const [selectedDept, setSelectedDept] = useState<'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Accommodation' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island'>('Restaurant');
+  const [pickedDept, setSelectedDept] = useState<'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Accommodation' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island'>('Restaurant');
   
   // A terminal can only be used while it has a session open
   const terminalName = (dept: string) => dept === 'Accommodation' ? 'Suite Room Rate' : terminalOf({ department: dept, items: [] } as unknown as POSOrder);
+  const allowed = (dept: string) => terminals.includes(terminalName(dept));
+  const selectedDept = allowed(pickedDept) ? pickedDept
+    : (['Restaurant', 'Cafe', 'Butchery', 'Conferencing', 'Accommodation', 'Entrance', 'Pool', 'Boma', 'Mini Island'] as const).find(allowed) ?? pickedDept;
   const openOn = (dept: string) => sessions.find(s => s.status === 'Open' && s.terminal === terminalName(dept));
   const terminal = terminalName(selectedDept);
   const session = openOn(selectedDept);
@@ -413,6 +421,14 @@ export default function POS({ company,
 
   const clearCart = () => { setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); resetTill(); };
 
+  // The terminal on screen was taken off this user: drop its ticket and move to one they still have
+  useEffect(() => {
+    if (selectedDept === pickedDept) return;
+    setSelectedDept(selectedDept);
+    clearCart();
+    setEntranceCounts({});
+  }, [selectedDept, pickedDept]);
+
   // Calculate cart totals
   const cartSubtotalUSD = cart.reduce((sum, item) => sum + (item.posItem.priceUSD * item.quantity), 0);
 
@@ -498,11 +514,7 @@ export default function POS({ company,
   };
 
   const printedVatRate = lastOrderPrinted?.vatRate ?? effectiveVatRate(company);
-  // Receipts and invoices are printed in the currency the sale was made in
-  const printedSale = saleOf(lastOrderPrinted);
-  const printedLine = (priceUSD: number, quantity = 1) => formatMoney(lineAmount(priceUSD, quantity, printedSale.rate), printedSale.currency);
-  const printedTotal = ticketTotal(lastOrderPrinted?.items || [], printedSale.rate);
-  const printedMoney = (amount: number) => formatMoney(amount, printedSale.currency);
+  const printedInvoice = lastOrderPrinted && posInvoice(lastOrderPrinted, printedVatRate);
   const cartTotal = ticketTotal(cart, till.rate);
   const entranceDue = ticketTotal(entranceTickets.map(t => ({ posItem: t.item, quantity: countOf(t.key) })), till.rate);
 
@@ -514,6 +526,15 @@ export default function POS({ company,
       </select>
     </label>
   );
+
+  if (terminals.length === 0) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200/70 shadow-sm p-10 text-center space-y-1">
+        <h3 className="text-base font-bold text-slate-900">No POS terminal assigned</h3>
+        <p className="text-sm text-slate-500">Ask an administrator to assign you a terminal in User Management.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -528,112 +549,124 @@ export default function POS({ company,
 
       {/* POS Department Selector Bar */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
-        <button
-          onClick={() => { setSelectedDept('Restaurant'); clearCart(); }}
-          className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
-            selectedDept === 'Restaurant' 
-              ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
-              : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
-          }`}
-        >
-          <div className="space-y-0.5">
-            <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 01</span>
-            <span className="font-bold text-xs tracking-tight flex items-center gap-1">
-              <ChefHat className="h-3.5 w-3.5 text-amber-550" /> Dining Room
-            </span>
-          </div>
-          {sessionBadge('Restaurant')}
-        </button>
+        {allowed('Restaurant') && (
+          <button
+            onClick={() => { setSelectedDept('Restaurant'); clearCart(); }}
+            className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
+              selectedDept === 'Restaurant' 
+                ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
+                : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 01</span>
+              <span className="font-bold text-xs tracking-tight flex items-center gap-1">
+                <ChefHat className="h-3.5 w-3.5 text-amber-550" /> Dining Room
+              </span>
+            </div>
+            {sessionBadge('Restaurant')}
+          </button>
+        )}
 
-        <button
-          onClick={() => { setSelectedDept('Cafe'); clearCart(); }}
-          className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
-            selectedDept === 'Cafe' 
-              ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
-              : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
-          }`}
-        >
-          <div className="space-y-0.5">
-            <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 02</span>
-            <span className="font-bold text-xs tracking-tight flex items-center gap-1">
-              <Coffee className="h-3.5 w-3.5 text-amber-500" /> Espresso Bar
-            </span>
-          </div>
-          {sessionBadge('Cafe')}
-        </button>
+        {allowed('Cafe') && (
+          <button
+            onClick={() => { setSelectedDept('Cafe'); clearCart(); }}
+            className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
+              selectedDept === 'Cafe' 
+                ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
+                : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 02</span>
+              <span className="font-bold text-xs tracking-tight flex items-center gap-1">
+                <Coffee className="h-3.5 w-3.5 text-amber-500" /> Espresso Bar
+              </span>
+            </div>
+            {sessionBadge('Cafe')}
+          </button>
+        )}
 
-        <button
-          onClick={() => { setSelectedDept('Butchery'); clearCart(); }}
-          className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
-            selectedDept === 'Butchery' 
-              ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
-              : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
-          }`}
-        >
-          <div className="space-y-0.5">
-            <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 03</span>
-            <span className="font-bold text-xs tracking-tight flex items-center gap-1">
-              <Beef className="h-3.5 w-3.5 text-red-500" /> The Butchery
-            </span>
-          </div>
-          {sessionBadge('Butchery')}
-        </button>
+        {allowed('Butchery') && (
+          <button
+            onClick={() => { setSelectedDept('Butchery'); clearCart(); }}
+            className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
+              selectedDept === 'Butchery' 
+                ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
+                : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 03</span>
+              <span className="font-bold text-xs tracking-tight flex items-center gap-1">
+                <Beef className="h-3.5 w-3.5 text-red-500" /> The Butchery
+              </span>
+            </div>
+            {sessionBadge('Butchery')}
+          </button>
+        )}
 
-        <button
-          onClick={() => { setSelectedDept('Conferencing'); clearCart(); }}
-          className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
-            selectedDept === 'Conferencing' 
-              ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
-              : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
-          }`}
-        >
-          <div className="space-y-0.5">
-            <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 04</span>
-            <span className="font-bold text-xs tracking-tight flex items-center gap-1">
-              <Award className="h-3.5 w-3.5 text-orange-500" /> Conferences
-            </span>
-          </div>
-          {sessionBadge('Conferencing')}
-        </button>
+        {allowed('Conferencing') && (
+          <button
+            onClick={() => { setSelectedDept('Conferencing'); clearCart(); }}
+            className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
+              selectedDept === 'Conferencing' 
+                ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
+                : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 04</span>
+              <span className="font-bold text-xs tracking-tight flex items-center gap-1">
+                <Award className="h-3.5 w-3.5 text-orange-500" /> Conferences
+              </span>
+            </div>
+            {sessionBadge('Conferencing')}
+          </button>
+        )}
 
-        <button
-          onClick={() => { setSelectedDept('Accommodation'); clearCart(); }}
-          className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
-            selectedDept === 'Accommodation' 
-              ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
-              : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
-          }`}
-        >
-          <div className="space-y-0.5">
-            <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 05</span>
-            <span className="font-bold text-xs tracking-tight flex items-center gap-1">
-              <Building2 className="h-3.5 w-3.5 text-orange-400" /> Suite Room Rate
-            </span>
-          </div>
-          {sessionBadge('Accommodation')}
-        </button>
-        <button
-          onClick={() => { setSelectedDept('Entrance'); clearCart(); }}
-          className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
-            selectedDept === 'Entrance' 
-              ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
-              : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
-          }`}
-        >
-          <div className="space-y-0.5">
-            <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 06</span>
-            <span className="font-bold text-xs tracking-tight flex items-center gap-1">
-              <Ticket className="h-3.5 w-3.5 text-emerald-500" /> Entrance Gate
-            </span>
-          </div>
-          {sessionBadge('Entrance')}
-        </button>
+        {allowed('Accommodation') && (
+          <button
+            onClick={() => { setSelectedDept('Accommodation'); clearCart(); }}
+            className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
+              selectedDept === 'Accommodation' 
+                ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
+                : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 05</span>
+              <span className="font-bold text-xs tracking-tight flex items-center gap-1">
+                <Building2 className="h-3.5 w-3.5 text-orange-400" /> Suite Room Rate
+              </span>
+            </div>
+            {sessionBadge('Accommodation')}
+          </button>
+        )}
+        {allowed('Entrance') && (
+          <button
+            onClick={() => { setSelectedDept('Entrance'); clearCart(); }}
+            className={`p-2.5 rounded-lg border text-left flex justify-between items-center transition-all cursor-pointer ${
+              selectedDept === 'Entrance' 
+                ? 'bg-orange-600 text-white border-slate-950 shadow-xs' 
+                : 'bg-white text-slate-705 border-slate-205 hover:border-slate-350'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 06</span>
+              <span className="font-bold text-xs tracking-tight flex items-center gap-1">
+                <Ticket className="h-3.5 w-3.5 text-emerald-500" /> Entrance Gate
+              </span>
+            </div>
+            {sessionBadge('Entrance')}
+          </button>
+        )}
 
         {([
           { dept: 'Pool', no: '07', label: 'Pool', icon: <Waves className="h-3.5 w-3.5 text-sky-500" /> },
           { dept: 'Boma', no: '08', label: 'Boma', icon: <Flame className="h-3.5 w-3.5 text-red-500" /> },
           { dept: 'Mini Island', no: '09', label: 'Mini Island', icon: <Palmtree className="h-3.5 w-3.5 text-emerald-500" /> },
-        ] as const).map(t => (
+        ] as const).filter(t => allowed(t.dept)).map(t => (
           <button
             key={t.dept}
             onClick={() => { setSelectedDept(t.dept); clearCart(); }}
@@ -670,7 +703,7 @@ export default function POS({ company,
             <div className="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-205">
               <span className="text-xs text-slate-500 px-1">{entranceTickets.length} ticket types</span>
               <div className="flex items-center gap-2">
-                {restorableCount('Entrance') > 0 && (
+                {canEdit && restorableCount('Entrance') > 0 && (
                   <button
                     onClick={() => onRestoreDefaultItems('Entrance')}
                     className="text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-205 px-2.5 py-1 rounded-lg cursor-pointer"
@@ -678,12 +711,14 @@ export default function POS({ company,
                     Restore deleted ({restorableCount('Entrance')})
                   </button>
                 )}
-                <button
-                  onClick={() => (showAddItem ? closeAddItem() : openAddItem())}
-                  className="text-xs font-bold text-white bg-orange-600 hover:bg-orange-700 px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="h-3 w-3" /> Custom Ticket
-                </button>
+                {canEdit && (
+                  <button
+                    onClick={() => (showAddItem ? closeAddItem() : openAddItem())}
+                    className="text-xs font-bold text-white bg-orange-600 hover:bg-orange-700 px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" /> Custom Ticket
+                  </button>
+                )}
               </div>
             </div>
 
@@ -737,26 +772,28 @@ export default function POS({ company,
                   <span className="text-xs font-bold text-slate-900">{t.item.priceUSD === 0 ? 'FREE' : `$${t.item.priceUSD.toFixed(2)} each`}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                <button
-                  onClick={() => openEditItem(t.item)}
-                  aria-label={`Edit ticket ${t.label}`}
-                  className="text-slate-400 hover:text-orange-600 cursor-pointer"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => {
-                    const note = t.custom ? '' : ' It is a built-in ticket; you can bring it back with "Restore".';
-                    if (window.confirm(`Delete ticket type "${t.label}"?${note}`)) {
-                      setEntranceCounts(c => ({ ...c, [t.key]: 0 }));
-                      onRemovePosItem(t.key);
-                    }
-                  }}
-                  aria-label={`Remove ticket ${t.label}`}
-                  className="text-slate-400 hover:text-red-600 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {canEdit && (<>
+                  <button
+                    onClick={() => openEditItem(t.item)}
+                    aria-label={`Edit ticket ${t.label}`}
+                    className="text-slate-400 hover:text-orange-600 cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      const note = t.custom ? '' : ' It is a built-in ticket; you can bring it back with "Restore".';
+                      if (window.confirm(`Delete ticket type "${t.label}"?${note}`)) {
+                        setEntranceCounts(c => ({ ...c, [t.key]: 0 }));
+                        onRemovePosItem(t.key);
+                      }
+                    }}
+                    aria-label={`Remove ticket ${t.label}`}
+                    className="text-slate-400 hover:text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </>)}
                 <div className="flex items-center gap-2 bg-slate-50 border border-slate-205 p-1 rounded-lg">
                   <button onClick={() => adjustEntrance(t.key, -1)} aria-label={`Decrease ${t.label}`} className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-200 cursor-pointer">
                     <Minus className="h-3.5 w-3.5" />
@@ -913,7 +950,7 @@ export default function POS({ company,
                 {isFiltering && (
                   <button onClick={clearFilters} className="text-orange-600 hover:text-orange-800 font-semibold cursor-pointer">Clear filters</button>
                 )}
-                {!isAccommodation && restorableCount(selectedDept) > 0 && (
+                {canEdit && !isAccommodation && restorableCount(selectedDept) > 0 && (
                   <button
                     onClick={() => onRestoreDefaultItems(selectedDept as POSItem['department'])}
                     className="text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-205 px-2.5 py-1 rounded-lg whitespace-nowrap cursor-pointer"
@@ -922,7 +959,7 @@ export default function POS({ company,
                   </button>
                 )}
                 {!isAccommodation && <ViewToggle mode={viewMode} onChange={setViewMode} />}
-                {!isAccommodation && (
+                {canEdit && !isAccommodation && (
                   <button
                     onClick={() => (showAddItem ? closeAddItem() : openAddItem())}
                     className="text-xs font-bold text-white bg-orange-600 hover:bg-orange-700 px-2.5 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer"
@@ -1104,27 +1141,29 @@ export default function POS({ company,
                             <span className="text-xs font-bold text-slate-900">${balance.toFixed(2)}</span>
                           </div>
                           <div className="flex items-center gap-2">
-                            <button
-                              onClick={e => { e.stopPropagation(); openEditStay(b); }}
-                              aria-label={`Edit stay ${b.guestName}`}
-                              className="text-slate-400 hover:text-orange-600 cursor-pointer"
-                            >
-                              <Pencil className="h-3 w-3" />
-                            </button>
-                            <button
-                              onClick={e => {
-                                e.stopPropagation();
-                                if (window.confirm(`Delete the stay for ${b.guestName} (${b.details})? It is marked Cancelled in Bookings and removed from this terminal.`)) {
-                                  setCart(prev => prev.filter(c => c.posItem.id !== `ACC-${b.id}`));
-                                  if (editingStayId === b.id) closeEditStay();
-                                  onUpdateBookingStatus(b.id, 'Cancelled');
-                                }
-                              }}
-                              aria-label={`Delete stay ${b.guestName}`}
-                              className="text-slate-400 hover:text-red-600 cursor-pointer"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
+                            {canEdit && (<>
+                              <button
+                                onClick={e => { e.stopPropagation(); openEditStay(b); }}
+                                aria-label={`Edit stay ${b.guestName}`}
+                                className="text-slate-400 hover:text-orange-600 cursor-pointer"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  if (window.confirm(`Delete the stay for ${b.guestName} (${b.details})? It is marked Cancelled in Bookings and removed from this terminal.`)) {
+                                    setCart(prev => prev.filter(c => c.posItem.id !== `ACC-${b.id}`));
+                                    if (editingStayId === b.id) closeEditStay();
+                                    onUpdateBookingStatus(b.id, 'Cancelled');
+                                  }
+                                }}
+                                aria-label={`Delete stay ${b.guestName}`}
+                                className="text-slate-400 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </>)}
                             <button
                               disabled={isBInCart}
                               className={`text-[11px] font-bold flex items-center gap-0.5 cursor-pointer ${
@@ -1180,23 +1219,25 @@ export default function POS({ company,
                         </td>
                         <td className="px-3 py-2 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-2">
-                            <button
-                              onClick={e => { e.stopPropagation(); openEditItem(item); }}
-                              aria-label={`Edit ${item.name}`}
-                              className="text-slate-400 hover:text-orange-600 cursor-pointer"
-                            ><Pencil className="h-3 w-3" /></button>
-                            <button
-                              onClick={e => {
-                                e.stopPropagation();
-                                const note = item.custom ? '' : ' It is a built-in item; you can bring it back with "Restore deleted".';
-                                if (window.confirm(`Delete "${item.name}" from the menu?${note}`)) {
-                                  setCart(prev => prev.filter(c => c.posItem.id !== item.id));
-                                  onRemovePosItem(item.id);
-                                }
-                              }}
-                              aria-label={`Remove ${item.name}`}
-                              className="text-slate-400 hover:text-red-600 cursor-pointer"
-                            ><Trash2 className="h-3 w-3" /></button>
+                            {canEdit && (<>
+                              <button
+                                onClick={e => { e.stopPropagation(); openEditItem(item); }}
+                                aria-label={`Edit ${item.name}`}
+                                className="text-slate-400 hover:text-orange-600 cursor-pointer"
+                              ><Pencil className="h-3 w-3" /></button>
+                              <button
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  const note = item.custom ? '' : ' It is a built-in item; you can bring it back with "Restore deleted".';
+                                  if (window.confirm(`Delete "${item.name}" from the menu?${note}`)) {
+                                    setCart(prev => prev.filter(c => c.posItem.id !== item.id));
+                                    onRemovePosItem(item.id);
+                                  }
+                                }}
+                                aria-label={`Remove ${item.name}`}
+                                className="text-slate-400 hover:text-red-600 cursor-pointer"
+                              ><Trash2 className="h-3 w-3" /></button>
+                            </>)}
                             <button className="text-[11px] font-bold text-slate-600 hover:text-orange-700 flex items-center gap-0.5 cursor-pointer">
                               <Plus className="h-2.5 w-2.5" /> ADD
                             </button>
@@ -1243,30 +1284,32 @@ export default function POS({ company,
                     <div className="flex items-center justify-between pt-1.5 border-t border-slate-100">
                       <span className="text-xs font-bold text-slate-900">${item.priceUSD.toFixed(2)}</span>
                       <div className="flex items-center gap-2">
-                        <button
-                          onClick={e => {
-                            e.stopPropagation();
-                            openEditItem(item);
-                          }}
-                          aria-label={`Edit ${item.name}`}
-                          className="text-slate-400 hover:text-orange-600 cursor-pointer"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={e => {
-                            e.stopPropagation();
-                            const note = item.custom ? '' : ' It is a built-in item; you can bring it back with "Restore deleted".';
-                            if (window.confirm(`Delete "${item.name}" from the menu?${note}`)) {
-                              setCart(prev => prev.filter(c => c.posItem.id !== item.id));
-                              onRemovePosItem(item.id);
-                            }
-                          }}
-                          aria-label={`Remove ${item.name}`}
-                          className="text-slate-400 hover:text-red-600 cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                        {canEdit && (<>
+                          <button
+                            onClick={e => {
+                              e.stopPropagation();
+                              openEditItem(item);
+                            }}
+                            aria-label={`Edit ${item.name}`}
+                            className="text-slate-400 hover:text-orange-600 cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            onClick={e => {
+                              e.stopPropagation();
+                              const note = item.custom ? '' : ' It is a built-in item; you can bring it back with "Restore deleted".';
+                              if (window.confirm(`Delete "${item.name}" from the menu?${note}`)) {
+                                setCart(prev => prev.filter(c => c.posItem.id !== item.id));
+                                onRemovePosItem(item.id);
+                              }
+                            }}
+                            aria-label={`Remove ${item.name}`}
+                            className="text-slate-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </>)}
                         <button className="text-[11px] font-bold text-slate-555 hover:text-orange-700 flex items-center gap-0.5 cursor-pointer">
                           <Plus className="h-2.5 w-2.5" /> ADDCART
                         </button>
@@ -1539,130 +1582,91 @@ export default function POS({ company,
         </div>
       )}
 
-      {/* 📄 A4 ELEVATED GENERAL BUSINESS INVOICE OVERLAY */}
-      {showPOSInvoice && lastOrderPrinted && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in">
-          <div className="bg-white rounded-lg shadow-2xl border border-slate-300 p-6 w-full max-w-2xl flex flex-col justify-between max-h-[92vh]">
-            <div className="flex justify-between items-center pb-2 border-b border-slate-205">
-              <div className="flex items-center gap-1.5 text-slate-900">
-                <FileText className="h-4 w-4 text-sky-600" />
-                <span className="text-xs font-bold text-slate-500">BUSINESS INVOICE</span>
-              </div>
-              <button 
-                onClick={() => setShowPOSInvoice(false)}
-                className="text-slate-400 hover:text-slate-800 p-1 rounded-full cursor-pointer"
-              >
+      {/* 📄 A4 TAX INVOICE PREVIEW */}
+      {showPOSInvoice && lastOrderPrinted && printedInvoice && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in" role="dialog" aria-modal="true" aria-label="A4 tax invoice">
+          <div className="bg-white rounded-xl shadow-2xl p-4 w-full max-w-2xl flex flex-col max-h-[92vh]">
+            <div className="flex justify-between items-center pb-2 border-b border-slate-200">
+              <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5"><FileText className="h-4 w-4 text-brand-800" /> Tax invoice preview (A4)</span>
+              <button onClick={() => setShowPOSInvoice(false)} aria-label="Close" className="text-slate-400 hover:text-slate-800 p-1 rounded-full cursor-pointer">
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            {/* Full-width elegant layout resembling standard tax invoice */}
-            <div className="flex-1 overflow-y-auto my-3 pr-2 space-y-4 text-slate-800 p-4 rounded-xl border border-slate-200/70 shadow-sm">
-              <div className="flex justify-between items-start">
-                <div className="space-y-1">
-                  <span className="text-xs font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-lg">
-                    Tax Invoice Document
-                  </span>
-                  <img src={LOGO_BW} alt="The Crescent Lifestyle logo" className="w-44 block" />
-                  <h2 className="text-[17px] font-serif font-bold text-slate-900">{company.name}</h2>
-                  <CompanyDetails company={company} className="text-[11px] leading-relaxed text-slate-500" />
-                </div>
-              </div>
-
-              {/* Invoice Specific Metadata Grid */}
-              <div className="grid grid-cols-2 gap-4 border-t border-b border-slate-205 py-3 text-xs bg-slate-50 p-2.5 rounded-lg">
-                <div className="space-y-0.5">
-                  <span className="text-[11px] text-slate-400 block">BILL TO CUSTOMER</span>
-                  <span className="font-bold block text-slate-900">
-                    {lastOrderPrinted.customerName || 'Walk-In Customer'}
-                  </span>
-                  <span className="block text-slate-505">Room Route Assigned: {lastOrderPrinted.tableOrRoom}</span>
+            <div className="flex-1 min-h-0 overflow-auto my-3 bg-slate-200 rounded-lg p-3">
+              {/* Laid out like the downloaded PDF */}
+              <div className="bg-white shadow-md p-6 min-w-[30rem] space-y-4 text-slate-900 text-[11px]">
+                <div className="flex justify-between items-start gap-4 pb-3 border-b border-slate-300">
+                  <div className="min-w-0">
+                    <img src={LOGO_BW} alt="The Crescent Lifestyle logo" className="w-44 mb-2" />
+                    <strong className="text-sm block">{company.name}</strong>
+                    <CompanyDetails company={company} className="leading-relaxed break-words" />
+                  </div>
+                  <div className="text-right shrink-0">
+                    <h2 className="text-lg font-bold">TAX INVOICE</h2>
+                    <span className="block">Invoice No: {printedInvoice.number}</span>
+                    <span className="block">Date: {printedInvoice.date}</span>
+                    <span className="block">Status: {printedInvoice.status}</span>
+                  </div>
                 </div>
 
-                <div className="space-y-0.5 text-right flex flex-col items-end">
-                  <span className="text-[11px] text-slate-400 block">DOCUMENT METADATA</span>
-                  <span className="font-bold text-slate-900">INVOICE NO: {lastOrderPrinted.orderNumber.replace('ORD-', 'INV-')}</span>
-                  <span>Date Declared: {new Date(lastOrderPrinted.timestamp).toLocaleString()}</span>
-                  <span className="text-[11px] bg-slate-200 text-slate-700 px-1.5 py-0.2 rounded-lg font-bold mt-1">
-                    STATUS: {lastOrderPrinted.guestBookingId ? 'CHARGED TO ROOM - UNPAID' : 'PAID IN FULL'}
-                  </span>
+                <div className="break-words">
+                  <strong className="block">Bill to</strong>
+                  <span className="text-xs block">{printedInvoice.customer}</span>
+                  {printedInvoice.tableOrRoom && <span className="block">Table / room: {printedInvoice.tableOrRoom}</span>}
                 </div>
-              </div>
 
-              {/* Invoice Itemized table lines */}
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-350 text-slate-500 text-[11px]">
-                    <th className="py-1.5">Line Description</th>
-                    <th className="py-1.5 text-center">Unit Price ({printedSale.currency})</th>
-                    <th className="py-1.5 text-center">Quantity</th>
-                    {printedVatRate > 0 && <th className="py-1.5 text-right">VAT ({printedVatRate}%)</th>}
-                    <th className="py-1.5 text-right">Total {printedSale.currency}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {lastOrderPrinted.items.map((itm, idx) => (
-                    <tr key={idx} className="text-slate-805">
-                      <td className="py-2.5 font-bold">{itm.posItem.name} {itm.notes && <span className="block text-[11px] text-slate-400 italic">[{itm.notes}]</span>}</td>
-                      <td className="py-2.5 text-center">{printedLine(itm.posItem.priceUSD)}</td>
-                      <td className="py-2.5 text-center">{itm.quantity}</td>
-                      {printedVatRate > 0 && <td className="py-2.5 text-right">{printedMoney(vatIncluded(lineAmount(itm.posItem.priceUSD, itm.quantity, printedSale.rate), printedVatRate))}</td>}
-                      <td className="py-2.5 text-right font-bold">{printedLine(itm.posItem.priceUSD, itm.quantity)}</td>
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-300 align-bottom">
+                      <th className="py-1.5 text-left">Description</th>
+                      <th className="py-1.5 pl-2 text-right">Qty</th>
+                      <th className="py-1.5 pl-2 text-right">Unit price ({printedInvoice.currency})</th>
+                      {printedVatRate > 0 && <th className="py-1.5 pl-2 text-right">VAT ({printedVatRate}%)</th>}
+                      <th className="py-1.5 pl-2 text-right">Amount ({printedInvoice.currency})</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {printedInvoice.lines.map((item, idx) => (
+                      <tr key={idx} className="align-top">
+                        <td className="py-1.5">{item.description}{item.notes && <span className="block">[{item.notes}]</span>}</td>
+                        <td className="py-1.5 pl-2 text-right">{item.quantity}</td>
+                        <td className="py-1.5 pl-2 text-right">{item.unit}</td>
+                        {printedVatRate > 0 && <td className="py-1.5 pl-2 text-right">{item.vat}</td>}
+                        <td className="py-1.5 pl-2 text-right">{item.amount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
 
-              {/* Tax Breakouts & Totals summary block */}
-              <div className="flex justify-end pt-2">
-                <div className="w-64 space-y-1 text-xs text-slate-650">
-                  {printedVatRate > 0 && (<>
-                  <div className="flex justify-between">
-                    <span>Taxable Base Subtotal:</span>
-                    <span>{printedMoney(printedTotal - vatIncluded(printedTotal, printedVatRate))}</span>
+                <div className="border-t border-slate-300 pt-2 flex justify-end">
+                  <div className="w-60 space-y-1 text-xs">
+                    {printedInvoice.totals.map(t => (
+                      <div key={t.label} className={`flex justify-between gap-3 ${t.bold ? 'font-bold' : ''}`}><span>{t.label}</span><span>{t.value}</span></div>
+                    ))}
                   </div>
-                  <div className="flex justify-between">
-                    <span>VAT Standard ({printedVatRate}%):</span>
-                    <span>{printedMoney(vatIncluded(printedTotal, printedVatRate))}</span>
-                  </div>
-                  </>)}
-                  <div className="flex justify-between border-t border-slate-300 pt-1 font-bold text-slate-900 text-[11px]">
-                    <span>Invoice Total:</span>
-                    <span>{printedMoney(printedTotal)}</span>
-                  </div>
-                  {lastOrderPrinted.amountTendered !== undefined && (<>
-                    <div className="flex justify-between"><span>Amount Tendered:</span><span>{printedMoney(lastOrderPrinted.amountTendered)}</span></div>
-                    <div className="flex justify-between"><span>Change:</span><span>{printedMoney(lastOrderPrinted.changeDue || 0)}</span></div>
-                  </>)}
-                  {printedSale.currency !== 'USD' && <div className="text-right text-slate-500">USD {lastOrderPrinted.totalPriceUSD.toFixed(2)} at {printedSale.rate}</div>}
                 </div>
-              </div>
 
-              <div className="pt-2 border-t border-slate-205 text-[11px] text-center text-slate-500">
-                Thank you for patronizing {company.name}.
+                <p className="text-center pt-2">Thank you for patronizing {company.name}.</p>
               </div>
             </div>
 
-            {/* Modal Controls */}
-            <div className="space-y-2 mt-2 pt-2 border-t border-slate-205">
-              <button 
-                onClick={() => { setShowPOSReceipt(true); setShowPOSInvoice(false); }}
-                className="w-full py-1.5 bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 border border-slate-300 rounded-lg flex items-center justify-center gap-1 cursor-pointer"
+            <div className="space-y-2">
+              <button
+                onClick={() => buildPosInvoicePdf(lastOrderPrinted, printedVatRate, company).save(`Crescent_${printedInvoice.number.replace(/[^A-Za-z0-9_-]+/g, '_')}.pdf`)}
+                className="w-full py-2.5 bg-brand-800 hover:bg-brand-900 text-gold-100 rounded-lg text-xs font-bold cursor-pointer"
               >
-                <X className="h-3 w-3" /> Back to Thermal Receipt
+                Download PDF
               </button>
               <div className="grid grid-cols-2 gap-2">
-                <button 
-                  onClick={() => window.print()}
-                  className="py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                <button
+                  onClick={() => { setShowPOSReceipt(true); setShowPOSInvoice(false); }}
+                  className="py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  DOWNLOAD AS PDF
+                  <ReceiptIcon className="h-3 w-3" /> Back to Thermal Receipt
                 </button>
-                <button 
-                  onClick={() => setShowPOSInvoice(false)}
-                  className="py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-bold cursor-pointer"
-                >
-                  CLOSE REGISTER
+                <button onClick={() => setShowPOSInvoice(false)} className="py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-[11px] font-bold cursor-pointer">
+                  Close
                 </button>
               </div>
             </div>

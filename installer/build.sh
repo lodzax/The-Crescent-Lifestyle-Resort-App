@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Windows server and client installers and the Linux client installer, on Linux. Output: release/
+# Builds the Windows and Linux server and client installers, on Linux. Output: release/
 # Needs: node, npm, curl, unzip, 7z. Third-party packages are downloaded once into installer/cache.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -51,4 +51,5 @@ export NSISDIR="$PWD/$CACHE/nsis"
 "$NSISDIR/linux/makensis" -V2 -DVERSION="$VERSION" -DSTAGE="$PWD/$STAGE" -DOUTFILE="$PWD/$OUT/CrescentServerSetup-$VERSION.exe" installer/server.nsi
 "$NSISDIR/linux/makensis" -V2 -DVERSION="$VERSION" -DOUTFILE="$PWD/$OUT/CrescentClientSetup-$VERSION.exe" installer/client.nsi
 VERSION="$VERSION" bash installer/build-linux-client.sh
+SKIP_BUILD=1 VERSION="$VERSION" bash installer/build-linux-server.sh
 (cd "$OUT" && sha256sum ./*.exe ./*.sh > SHA256SUMS.txt && ls -lh)

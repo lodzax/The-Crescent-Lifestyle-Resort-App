@@ -3,19 +3,19 @@ import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordColumns, write } from './db';
-import { ALL_ROLES, canAccess } from '../src/permissions';
+import { ALL_ROLES, canAccess, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
 import { BillingInvoice, OperationalRole, POSOrder, POSReturn, PosSession } from '../src/types';
 import { TILL_CURRENCIES } from '../src/saleMoney';
 import { buildZReport } from '../src/zReport';
 import { DEFAULT_COMPANY } from '../src/company';
-import { currencyRates, isStockTracked } from '../src/data';
+import { INITIAL_POS_ITEMS, currencyRates, isStockTracked } from '../src/data';
 import { billedIn } from '../src/invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from '../src/vat';
-import { TERMINALS, isStayPayment, returnValue, returnableQuantity, saleAmounts, terminalOf } from '../src/sales';
+import { TERMINALS, isStayPayment, returnValue, returnableQuantity, saleAmounts, terminalForDepartment, terminalOf } from '../src/sales';
 
-interface SessionUser { id: string; name: string; email: string; role: OperationalRole; tokenHash: string }
+interface SessionUser { id: string; name: string; email: string; role: OperationalRole; posTerminals: string[]; tokenHash: string }
 type Req = Request & { user: SessionUser };
 
 class HttpError extends Error {
@@ -35,9 +35,23 @@ const KITCHEN_FLOW: Record<string, string[]> = {
   Paused: ['Processing'],
 };
 
+const terminalList = (stored: string): string[] => stored ? JSON.parse(stored) : [];
+const storedTerminals = (list: string[]) => list.length ? JSON.stringify(list) : '';
+
 const publicUser = (r: RowDataPacket) => ({
   id: r.id, name: r.name, email: r.email, role: r.role, status: r.status, lastLogin: r.last_login, passwordUpdated: r.password_updated,
+  posTerminals: terminalList(r.pos_terminals),
 });
+
+// The terminals sent by the administrator, in the usual order and without repeats
+function chosenTerminals(input: unknown): string[] {
+  if (!Array.isArray(input) || input.some(t => !TERMINALS.includes(t))) throw new HttpError(400, 'Unknown terminal.');
+  return TERMINALS.filter(t => input.includes(t));
+}
+
+function requireTerminal(user: SessionUser, terminal: string) {
+  if (!canUseTerminal(user, terminal)) throw new HttpError(403, `You are not assigned to the ${terminal} terminal. Ask an administrator.`);
+}
 
 async function audit(c: PoolConnection, actor: { id: string; name: string; role: string } | null, action: string, details: string, department = 'Security Admin') {
   await insertRecord(c, 'audits', {
@@ -115,6 +129,7 @@ function cashAmounts(input: any, message: string): Record<string, number> {
 async function openPosSession(c: PoolConnection, user: SessionUser, body: any) {
   const terminal = String(body?.terminal || '');
   if (!TERMINALS.includes(terminal)) throw new HttpError(400, 'Unknown terminal.');
+  requireTerminal(user, terminal);
   const openingFloat = cashAmounts(body.openingFloat, 'Enter the opening cash for each currency (0 if none).');
   const open = await openSessionOn(c, terminal);
   if (open) throw new HttpError(409, `${terminal} already has a session open by ${open.openedBy}.`);
@@ -261,8 +276,41 @@ async function returnSale(c: PoolConnection, user: SessionUser, id: string, body
   await audit(c, user, 'Return Sale', `Return on ${order.orderNumber}: ${what}, refund ${saleAmounts(order).currency} ${value.amount.toFixed(2)}: ${reason}`, order.department);
 }
 
+// A user limited to certain terminals may only change the menu of those
+async function checkMenuChange(c: PoolConnection, user: SessionUser, op: Op) {
+  if (!canEditMenu(user.role)) throw new HttpError(403, 'Your role cannot change the menu.');
+  if (!needsTerminal(user.role)) return;
+  const current = op.collection === 'posItems'
+    ? await readRecord<{ department: string }>(c, 'posItems', op.id)
+    : INITIAL_POS_ITEMS.find(i => i.id === op.id); // posDeleted holds the ids of removed built-in items
+  const departments = [current?.department, op.collection === 'posItems' ? op.data?.department : undefined].filter(Boolean) as string[];
+  if (!departments.length) throw new HttpError(403, 'Unknown menu item.');
+  for (const department of departments) requireTerminal(user, terminalForDepartment(department));
+}
+
+// A cashier writes stock, invoices and stays only as part of ringing up a sale. The sale itself is checked
+// separately, and the batch is saved as a whole or not at all.
+async function checkCashierChange(c: PoolConnection, user: SessionUser, op: Op, withSale: boolean) {
+  const { type, collection, id } = op;
+  if (collection === 'audits' || collection === 'notifications' || (collection === 'orders' && type === 'insert')) return;
+  const refused = new HttpError(403, 'Cashiers can only record sales.');
+  if (!withSale) throw refused;
+  if (collection === 'invoices') return;
+  if (type !== 'update' || (collection !== 'inventory' && collection !== 'bookings')) throw refused;
+  const current = await readRecord<any>(c, collection, id);
+  if (!current) return; // reported as removed on another computer
+  const before = collection === 'inventory' ? op.before : current;
+  const allowed = collection === 'inventory' ? ['stock', 'lastUpdated'] : ['payoutAmount', 'chargesPaid', 'paidStatus'];
+  if (!before || Object.keys({ ...before, ...op.data }).some(k => !allowed.includes(k) && JSON.stringify(before[k]) !== JSON.stringify(op.data[k]))) throw refused;
+  if (collection === 'inventory' && !(op.data.stock <= before.stock)) throw refused;
+  if (collection === 'bookings') {
+    requireTerminal(user, 'Suite Room Rate');
+    if (!((op.data.payoutAmount || 0) >= (current.payoutAmount || 0))) throw refused;
+  }
+}
+
 // Applies one browser change inside the batch transaction, enforcing the rules the UI also follows
-async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<void> {
+async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: boolean): Promise<void> {
   const { type, collection, id } = op;
   if (!Object.prototype.hasOwnProperty.call(COLLECTIONS, collection) || typeof id !== 'string' || !id || id.length > 64) {
     throw new HttpError(400, 'Invalid change');
@@ -284,6 +332,8 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
   if (collection === 'posSessions') throw new HttpError(403, 'POS sessions are opened and closed from the Point of Sale.');
   if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted') throw new HttpError(403, 'These records cannot be deleted.');
   if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived')) throw new HttpError(403, 'History records cannot be edited.');
+  if (collection === 'posItems' || collection === 'posDeleted') await checkMenuChange(c, user, op);
+  if (user.role === 'Cashier') await checkCashierChange(c, user, op, withSale);
 
   if (type === 'insert') {
     let doc = op.data;
@@ -295,6 +345,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op): Promise<vo
     // A new sale cannot arrive already voided or returned, and records who rang it up
     if (collection === 'orders') {
       await checkSaleSession(c, doc);
+      requireTerminal(user, doc.terminal);
       doc = { ...doc, voided: undefined, returns: undefined, soldBy: user.name };
     }
     if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
@@ -366,7 +417,7 @@ export function createApp(pool: Pool, staticDir: string) {
       if (!token) throw new HttpError(401, 'Please sign in.');
       const tokenHash = sha256(token);
       const [rows] = await pool.query<RowDataPacket[]>(
-        `SELECT u.id, u.name, u.email, u.role, u.status, s.last_active FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
+        `SELECT u.id, u.name, u.email, u.role, u.status, u.pos_terminals, s.last_active FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
         [tokenHash],
       );
       const s = rows[0];
@@ -381,7 +432,7 @@ export function createApp(pool: Pool, staticDir: string) {
       if (lastActive - Number(s.last_active) > 5000) {
         await pool.query('UPDATE sessions SET last_active = ? WHERE token_hash = ?', [lastActive, tokenHash]);
       }
-      (req as Req).user = { id: s.id, name: s.name, email: s.email, role: s.role, tokenHash };
+      (req as Req).user = { id: s.id, name: s.name, email: s.email, role: s.role, posTerminals: terminalList(s.pos_terminals), tokenHash };
     })().then(() => next(), next);
   };
   const adminOnly = (req: Request, _res: Response, next: NextFunction) =>
@@ -467,14 +518,15 @@ export function createApp(pool: Pool, staticDir: string) {
     if (!name || name.length > 120 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 190 || !ALL_ROLES.includes(role)) throw new HttpError(400, 'Check the name, email and role.');
     const problem = passwordProblem(password);
     if (problem) throw new HttpError(400, problem);
+    const terminals = needsTerminal(role) ? chosenTerminals(req.body.posTerminals ?? []) : [];
     const p = passwordColumns(password);
     try {
       await write(pool, async c => {
         await c.query(
-          `INSERT INTO users (id, name, email, role, status, password_salt, password_hash, password_updated) VALUES (?, ?, ?, ?, 'Active', ?, ?, ?)`,
-          [newId('USR'), name, email, role, p.password_salt, p.password_hash, p.password_updated],
+          `INSERT INTO users (id, name, email, role, status, pos_terminals, password_salt, password_hash, password_updated) VALUES (?, ?, ?, ?, 'Active', ?, ?, ?, ?)`,
+          [newId('USR'), name, email, role, storedTerminals(terminals), p.password_salt, p.password_hash, p.password_updated],
         );
-        await audit(c, req.user, 'Create User', `Created account for ${name} with role ${role}`);
+        await audit(c, req.user, 'Create User', `Created account for ${name} with role ${role}${terminals.length ? ` on ${terminals.join(', ')}` : ''}`);
       });
     } catch (e: any) {
       if (e.code === 'ER_DUP_ENTRY') throw new HttpError(400, 'A user with this email already exists.');
@@ -484,15 +536,28 @@ export function createApp(pool: Pool, staticDir: string) {
 
   app.patch('/api/users/:id', auth, adminOnly, route(async req => {
     const id = req.params.id;
-    const { role, status, password } = req.body || {};
+    const { role, status, password, posTerminals } = req.body || {};
+    const terminals = posTerminals === undefined ? undefined : chosenTerminals(posTerminals);
     if (role !== undefined && !ALL_ROLES.includes(role)) throw new HttpError(400, 'Unknown role.');
     if (status !== undefined && status !== 'Active' && status !== 'Suspended') throw new HttpError(400, 'Unknown status.');
     if (id === req.user.id && (status === 'Suspended' || (role && role !== 'Admin'))) throw new HttpError(400, 'You cannot lock yourself out.');
     if (password !== undefined && passwordProblem(String(password))) throw new HttpError(400, passwordProblem(String(password)));
     await write(pool, async c => {
-      const [rows] = await c.query<RowDataPacket[]>('SELECT name FROM users WHERE id = ?', [id]);
+      const [rows] = await c.query<RowDataPacket[]>('SELECT name, role, pos_terminals FROM users WHERE id = ?', [id]);
       if (!rows[0]) throw new HttpError(404, 'That account no longer exists.');
       const changes: string[] = [];
+      if (role !== undefined || terminals !== undefined) {
+        const before = { role: rows[0].role as OperationalRole, posTerminals: terminalList(rows[0].pos_terminals) };
+        const newRole: OperationalRole = role ?? before.role;
+        if (terminals?.length && !needsTerminal(newRole)) throw new HttpError(400, 'Terminals are only assigned to a Cashier or Receptionist.');
+        const after = { role: newRole, posTerminals: needsTerminal(newRole) ? terminals ?? before.posTerminals : [] };
+        // Taking a terminal away mid-session would leave its drawer with nobody to count it
+        const stranded = (await posSessions(c)).find(s => s.status === 'Open' && s.openedById === id &&
+          canUseTerminal(before, s.terminal) && !canUseTerminal(after, s.terminal));
+        if (stranded) throw new HttpError(409, `${rows[0].name} has a session open on ${stranded.terminal}. Close it first.`);
+        await c.query('UPDATE users SET pos_terminals = ? WHERE id = ?', [storedTerminals(after.posTerminals), id]);
+        if (terminals !== undefined) changes.push(`terminals=${after.posTerminals.join(', ') || 'none'}`);
+      }
       if (role !== undefined) { await c.query('UPDATE users SET role = ? WHERE id = ?', [role, id]); changes.push(`role=${role}`); }
       if (status !== undefined) { await c.query('UPDATE users SET status = ? WHERE id = ?', [status, id]); changes.push(`status=${status}`); }
       if (password !== undefined) {
@@ -590,7 +655,8 @@ export function createApp(pool: Pool, staticDir: string) {
     const versions = await write(pool, async c => {
       const [seen] = await c.query<RowDataPacket[]>('SELECT 1 FROM applied_batches WHERE batch_id = ?', [batchId]);
       if (!seen.length) {
-        for (const op of ops as Op[]) await applyOp(c, req.user, op);
+        const withSale = (ops as Op[]).some(o => o.collection === 'orders' && o.type === 'insert');
+        for (const op of ops as Op[]) await applyOp(c, req.user, op, withSale);
         await c.query('DELETE FROM applied_batches WHERE applied_at < ?', [Date.now() - 86_400_000]);
         await c.query('INSERT INTO applied_batches (batch_id, applied_at) VALUES (?, ?)', [batchId, Date.now()]);
       }

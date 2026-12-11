@@ -61,6 +61,21 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS meta (k VARCHAR(32) PRIMARY KEY, v BIGINT NOT NULL)`,
 ];
 
+// Columns added after the first release. CREATE TABLE IF NOT EXISTS leaves an installed table as it is,
+// and MySQL has no ADD COLUMN IF NOT EXISTS, so each one is looked up before it is added.
+const ADDED_COLUMNS = [
+  // JSON list of POS terminal names; empty means none assigned
+  { table: 'users', column: 'pos_terminals', definition: "VARCHAR(500) NOT NULL DEFAULT ''" },
+];
+
+async function addMissingColumns(pool: Pool) {
+  for (const { table, column, definition } of ADDED_COLUMNS) {
+    const [found] = await pool.query<RowDataPacket[]>(
+      'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [table, column]);
+    if (!found.length) await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 // MySQL 8 sends its public key to protect the password at sign-in, which mysql2 refuses to accept on an
 // unencrypted connection unless told to. Allowed only when the database is on this same computer.
 export const createPool = (db: DbConfig): Pool =>
@@ -102,6 +117,7 @@ export const insertRecord = (c: PoolConnection | Pool, collection: Collection, d
 // Creates tables, then loads the starting menu and stock list on a brand-new database (no bookings, guests or orders)
 export async function initSchema(pool: Pool) {
   for (const sql of SCHEMA) await pool.query(sql);
+  await addMissingColumns(pool);
   const [rows] = await pool.query<RowDataPacket[]>("SELECT v FROM meta WHERE k = 'rev'");
   if (rows.length > 0) return;
   const c = await pool.getConnection();

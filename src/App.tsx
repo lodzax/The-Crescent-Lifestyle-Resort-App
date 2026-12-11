@@ -4,7 +4,7 @@ import { api, attempt } from './api';
 import { createSync, Collection, Snapshot, Sync } from './sync';
 import { loadSessionToken, saveSessionToken, consumeExpiredNotice, touchActivity, clearActivity } from './auth';
 import { useIdleTimeout } from './useIdleTimeout';
-import { canAccess, pageLabel } from './permissions';
+import { canAccess, canEditMenu, canUseTerminal, pageLabel } from './permissions';
 import SessionWarning from './components/SessionWarning';
 import { 
   Bell, 
@@ -74,7 +74,7 @@ import Quotations from './components/Quotations';
 import Sales from './components/Sales';
 import Transactions from './components/Transactions';
 import ZReports from './components/ZReports';
-import { netOrders } from './sales';
+import { netOrders, TERMINALS } from './sales';
 import { billedIn } from './invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from './vat';
 
@@ -661,10 +661,10 @@ export default function App() {
   };
   const handleRequestPasswordReset = (email: string) => attempt(api('POST', '/forgot', { email }));
   const handleDismissResetRequest = (userId: string) => { void afterAccountChange(api('DELETE', `/reset-requests/${userId}`)); };
-  const handleAddUser = (u: { name: string; email: string; role: OperationalRole; password: string }) => afterAccountChange(api('POST', '/users', u));
-  const handleUpdateUser = async (id: string, patch: { role?: OperationalRole; status?: AppUser['status']; password?: string }) => {
+  const handleAddUser = (u: { name: string; email: string; role: OperationalRole; password: string; posTerminals: string[] }) => afterAccountChange(api('POST', '/users', u));
+  const handleUpdateUser = async (id: string, patch: { role?: OperationalRole; status?: AppUser['status']; password?: string; posTerminals?: string[] }) => {
     const failed = await afterAccountChange(api('PATCH', `/users/${id}`, patch));
-    if (failed && !patch.password) setSaveError(failed); // the password dialog shows its own errors
+    if (failed && !patch.password && !patch.posTerminals) setSaveError(failed); // those dialogs show their own errors
     return failed;
   };
   const handleDeleteUser = (id: string) => {
@@ -1071,6 +1071,8 @@ export default function App() {
                     company={company}
                     sessions={posSessions}
                     userId={currentUser.id}
+                    terminals={TERMINALS.filter(t => canUseTerminal(currentUser, t))}
+                    canEdit={canEditMenu(currentRole)}
                     canCloseAny={canAccess(currentRole, 'sales')}
                     onOpenSession={handleOpenSession}
                     onCloseSession={handleCloseSession}

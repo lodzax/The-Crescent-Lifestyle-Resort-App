@@ -2,7 +2,7 @@ import { OperationalRole } from './types';
 
 // Single source of truth for which roles may open each sidebar page.
 // The sidebar, navigation guard and page renderer in App all read from here.
-export const ALL_ROLES: OperationalRole[] = ['Admin', 'General Manager', 'Receptionist', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'Finance'];
+export const ALL_ROLES: OperationalRole[] = ['Admin', 'General Manager', 'Receptionist', 'Cashier', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'Finance'];
 
 export interface PageAccess {
   id: string;
@@ -15,7 +15,7 @@ export const PAGES: PageAccess[] = [
   { id: 'dashboard', label: 'Dashboard', group: null, roles: ALL_ROLES },
   { id: 'bookings', label: 'Bookings', group: 'Front Office', roles: ['Admin', 'General Manager', 'Receptionist', 'Butler/Events'] },
   { id: 'guestledger', label: 'Guest Ledger', group: 'Front Office', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
-  { id: 'pos', label: 'Point of Sale', group: 'Operations', roles: ['Admin', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'General Manager', 'Receptionist', 'Finance'] },
+  { id: 'pos', label: 'Point of Sale', group: 'Operations', roles: ['Admin', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'General Manager', 'Receptionist', 'Cashier', 'Finance'] },
   { id: 'sales', label: 'Sales', group: 'Operations', roles: ['Admin', 'General Manager'] },
   { id: 'transactions', label: 'Transactions', group: 'Operations', roles: ['Admin', 'General Manager'] },
   { id: 'zreports', label: 'Z-Reports', group: 'Operations', roles: ['Admin', 'General Manager', 'Finance'] },
@@ -34,5 +34,14 @@ export const PAGES: PageAccess[] = [
 
 export const canAccess = (role: OperationalRole, tab: string): boolean =>
   PAGES.some(p => p.id === tab && p.roles.includes(role));
+
+// These roles work only on the POS terminals an administrator assigns to them
+export const needsTerminal = (role: OperationalRole): boolean => role === 'Cashier' || role === 'Receptionist';
+
+export const canUseTerminal = (user: { role: OperationalRole; posTerminals?: string[] }, terminal: string): boolean =>
+  !needsTerminal(user.role) || !!user.posTerminals?.includes(terminal);
+
+// Cashiers sell; they do not change the menu or the guests' stays
+export const canEditMenu = (role: OperationalRole): boolean => role !== 'Cashier';
 
 export const pageLabel = (tab: string): string => PAGES.find(p => p.id === tab)?.label || tab;

@@ -1,4 +1,4 @@
-export type OperationalRole = 'Admin' | 'General Manager' | 'Receptionist' | 'Chef/Kitchen' | 'Butler/Events' | 'Butcher/Cafe' | 'Finance';
+export type OperationalRole = 'Admin' | 'General Manager' | 'Receptionist' | 'Cashier' | 'Chef/Kitchen' | 'Butler/Events' | 'Butcher/Cafe' | 'Finance';
 
 export interface UserRoleProfile {
   id: string;
@@ -249,4 +249,5 @@ export interface AppUser {
   status: 'Active' | 'Suspended';
   lastLogin: string;
   passwordUpdated?: string; // ISO timestamp of the last password set/reset
+  posTerminals?: string[]; // terminals a Cashier or Receptionist is assigned to
 }

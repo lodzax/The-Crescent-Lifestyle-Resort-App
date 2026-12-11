@@ -7,7 +7,8 @@ coverage/
 .env*
 !.env.example
 
-# Windows installer build
+# Installer builds
 installer/cache/
 installer/stage/
+installer/stage-linux/
 release/

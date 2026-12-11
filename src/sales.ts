@@ -11,11 +11,14 @@ const TERMINAL_OF: Record<string, string> = {
   Entrance: 'Entrance Gate', Pool: 'Pool', Boma: 'Boma', 'Mini Island': 'Mini Island',
 };
 
+// The terminal a menu item is sold on
+export const terminalForDepartment = (department: string) => TERMINAL_OF[department] || department;
+
 export const isStayPayment = (item: { posItem: { id: string } }) => item.posItem.id.startsWith('ACC-');
 
 export const terminalOf = (order: POSOrder) =>
   order.terminal ? order.terminal
-  : order.items.length > 0 && order.items.every(isStayPayment) ? 'Suite Room Rate' : TERMINAL_OF[order.department] || order.department;
+  : order.items.length > 0 && order.items.every(isStayPayment) ? 'Suite Room Rate' : terminalForDepartment(order.department);
 
 export const returnedQuantity = (order: POSOrder, line: number) =>
   (order.returns || []).reduce((sum, r) => sum + r.items.filter(i => i.line === line).reduce((s, i) => s + i.quantity, 0), 0);

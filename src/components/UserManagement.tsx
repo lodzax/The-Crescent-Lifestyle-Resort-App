@@ -4,6 +4,8 @@ import { AppUser, AuditLog, OperationalRole, PasswordResetRequest } from '../typ
 import Pagination, { usePagination } from './Pagination';
 import { activityFor } from '../activity';
 import { passwordProblem, MIN_PASSWORD_LENGTH } from '../auth';
+import { ALL_ROLES, canAccess, needsTerminal } from '../permissions';
+import { TERMINALS } from '../sales';
 
 interface Props {
   users: AppUser[];
@@ -13,22 +15,34 @@ interface Props {
   onViewActivity: (userId: string) => void;
   resetRequests: PasswordResetRequest[];
   onDismissResetRequest: (userId: string) => void;
-  onAddUser: (u: { name: string; email: string; role: OperationalRole; password: string }) => Promise<string | null>;
-  onUpdateUser: (id: string, patch: { role?: OperationalRole; status?: AppUser['status']; password?: string }) => Promise<string | null>;
+  onAddUser: (u: { name: string; email: string; role: OperationalRole; password: string; posTerminals: string[] }) => Promise<string | null>;
+  onUpdateUser: (id: string, patch: { role?: OperationalRole; status?: AppUser['status']; password?: string; posTerminals?: string[] }) => Promise<string | null>;
   onDeleteUser: (id: string) => void;
 }
-
-const ROLES: OperationalRole[] = ['Admin', 'General Manager', 'Receptionist', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe', 'Finance'];
 
 const ROLE_STYLE: Record<string, { pill: string; avatar: string }> = {
   Admin: { pill: 'bg-violet-100 text-violet-700 border-violet-200', avatar: 'from-violet-500 to-purple-600' },
   'General Manager': { pill: 'bg-indigo-100 text-indigo-700 border-indigo-200', avatar: 'from-indigo-500 to-blue-600' },
   Receptionist: { pill: 'bg-blue-100 text-blue-700 border-blue-200', avatar: 'from-sky-500 to-blue-600' },
+  Cashier: { pill: 'bg-cyan-100 text-cyan-700 border-cyan-200', avatar: 'from-cyan-500 to-sky-600' },
   'Chef/Kitchen': { pill: 'bg-orange-100 text-orange-700 border-orange-200', avatar: 'from-orange-500 to-red-500' },
   'Butler/Events': { pill: 'bg-pink-100 text-pink-700 border-pink-200', avatar: 'from-pink-500 to-rose-500' },
   'Butcher/Cafe': { pill: 'bg-amber-100 text-amber-700 border-amber-200', avatar: 'from-amber-400 to-orange-500' },
   Finance: { pill: 'bg-emerald-100 text-emerald-700 border-emerald-200', avatar: 'from-emerald-500 to-teal-600' },
 };
+
+function TerminalChoices({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+      {TERMINALS.map(t => (
+        <label key={t} className="flex items-center gap-1.5 text-sm text-slate-700 cursor-pointer">
+          <input type="checkbox" checked={value.includes(t)} onChange={e => onChange(e.target.checked ? [...value, t] : value.filter(x => x !== t))} />
+          {t}
+        </label>
+      ))}
+    </div>
+  );
+}
 
 const initials = (n: string) => n.split(' ').map(p => p[0]).slice(0, 2).join('').toUpperCase();
 
@@ -36,13 +50,16 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('All');
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'Receptionist' as OperationalRole });
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'Receptionist' as OperationalRole, posTerminals: [] as string[] });
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState('');
   const [resetUser, setResetUser] = useState<AppUser | null>(null);
   const [resetPw, setResetPw] = useState('');
   const [resetError, setResetError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [assignUser, setAssignUser] = useState<AppUser | null>(null);
+  const [assigned, setAssigned] = useState<string[]>([]);
+  const [assignError, setAssignError] = useState('');
 
   const filtered = users.filter(u =>
     (roleFilter === 'All' || u.role === roleFilter) &&
@@ -77,10 +94,10 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
       return;
     }
     setSaving(true);
-    const failed = await onAddUser({ name: form.name.trim(), email: form.email.trim(), role: form.role, password: form.password });
+    const failed = await onAddUser({ name: form.name.trim(), email: form.email.trim(), role: form.role, password: form.password, posTerminals: needsTerminal(form.role) ? form.posTerminals : [] });
     setSaving(false);
     if (failed) { setError(failed); return; }
-    setForm({ name: '', email: '', password: '', role: 'Receptionist' });
+    setForm({ name: '', email: '', password: '', role: 'Receptionist', posTerminals: [] });
     setShowPw(false);
     setError('');
     setShowForm(false);
@@ -178,10 +195,16 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
           <label className="text-xs font-medium text-slate-500 space-y-1 block">
             Role
             <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value as OperationalRole })} className="w-full text-sm p-2 border border-slate-200 rounded-lg bg-white focus:outline-none">
-              {ROLES.map(r => <option key={r}>{r}</option>)}
+              {ALL_ROLES.map(r => <option key={r}>{r}</option>)}
             </select>
           </label>
           <button type="submit" disabled={saving} className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold py-2 rounded-lg cursor-pointer">Create user</button>
+          {needsTerminal(form.role) && (
+            <fieldset className="md:col-span-5 space-y-1.5">
+              <legend className="text-xs font-medium text-slate-500">POS terminals (a {form.role} can only sell on the ones ticked)</legend>
+              <TerminalChoices value={form.posTerminals} onChange={posTerminals => setForm({ ...form, posTerminals })} />
+            </fieldset>
+          )}
           {error && <p role="alert" className="md:col-span-5 text-xs text-rose-600">{error}</p>}
         </form>
       )}
@@ -193,7 +216,7 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
         </div>
         <select value={roleFilter} onChange={e => setRoleFilter(e.target.value)} className="text-sm p-2 border border-slate-200 rounded-lg bg-white">
           <option>All</option>
-          {ROLES.map(r => <option key={r}>{r}</option>)}
+          {ALL_ROLES.map(r => <option key={r}>{r}</option>)}
         </select>
       </div>
 
@@ -203,6 +226,7 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
             <tr className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
               <th className="p-3 font-semibold">User</th>
               <th className="p-3 font-semibold">Role</th>
+              <th className="p-3 font-semibold">POS terminals</th>
               <th className="p-3 font-semibold">Password</th>
               <th className="p-3 font-semibold">Last login</th>
               <th className="p-3 font-semibold text-center">Status</th>
@@ -211,7 +235,7 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filtered.length === 0 && (
-              <tr><td colSpan={6} className="p-8 text-center text-slate-400">No users match your filters.</td></tr>
+              <tr><td colSpan={7} className="p-8 text-center text-slate-400">No users match your filters.</td></tr>
             )}
             {pg.pageItems.map(u => {
               const st = ROLE_STYLE[u.role];
@@ -234,8 +258,22 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
                       onChange={e => onUpdateUser(u.id, { role: e.target.value as OperationalRole })}
                       className={`text-xs font-semibold border rounded-lg px-2 py-1 cursor-pointer focus:outline-none ${st.pill}`}
                     >
-                      {ROLES.map(r => <option key={r}>{r}</option>)}
+                      {ALL_ROLES.map(r => <option key={r}>{r}</option>)}
                     </select>
+                  </td>
+                  <td className="p-3 text-xs">
+                    {needsTerminal(u.role) ? (
+                      <div className="flex items-center gap-2">
+                        {u.posTerminals?.length
+                          ? <span className="text-slate-700">{u.posTerminals.join(', ')}</span>
+                          : <span className="font-semibold text-amber-700">None assigned</span>}
+                        <button
+                          onClick={() => { setAssignUser(u); setAssigned(u.posTerminals || []); setAssignError(''); }}
+                          className="text-[11px] font-semibold px-2 py-0.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                          aria-label={`Assign terminals to ${u.name}`}
+                        >Assign</button>
+                      </div>
+                    ) : <span className="text-slate-400">{canAccess(u.role, 'pos') ? 'All' : '-'}</span>}
                   </td>
                   <td className="p-3">
                     <div className="flex items-center gap-2">
@@ -292,6 +330,37 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
 
       <Pagination page={pg.page} totalPages={pg.totalPages} pageSize={pg.pageSize} total={pg.total}
         onPageChange={pg.setPage} onPageSizeChange={pg.setPageSize} label="users" />
+
+      {assignUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label="Assign POS terminals">
+          <form
+            onSubmit={async e => {
+              e.preventDefault();
+              setSaving(true);
+              const failed = await onUpdateUser(assignUser.id, { posTerminals: assigned });
+              setSaving(false);
+              if (failed) { setAssignError(failed); return; }
+              setAssignUser(null);
+            }}
+            className="bg-white rounded-xl shadow-2xl w-full max-w-sm p-5 space-y-3"
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Assign POS terminals</h3>
+                <p className="text-xs text-slate-500">{assignUser.name} · {assignUser.role}</p>
+              </div>
+              <button type="button" onClick={() => setAssignUser(null)} aria-label="Close" className="text-slate-400 hover:text-slate-700 cursor-pointer"><X className="h-4 w-4" /></button>
+            </div>
+            <TerminalChoices value={assigned} onChange={setAssigned} />
+            {assignError && <p role="alert" className="text-xs text-rose-600">{assignError}</p>}
+            <p className="text-[11px] text-slate-400">With nothing ticked, this user cannot sell.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setAssignUser(null)} className="text-sm px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 cursor-pointer">Cancel</button>
+              <button type="submit" disabled={saving} className="text-sm px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold cursor-pointer">Save terminals</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {resetUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label="Reset password">
