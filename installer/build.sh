@@ -52,4 +52,5 @@ export NSISDIR="$PWD/$CACHE/nsis"
 "$NSISDIR/linux/makensis" -V2 -DVERSION="$VERSION" -DOUTFILE="$PWD/$OUT/CrescentClientSetup-$VERSION.exe" installer/client.nsi
 VERSION="$VERSION" bash installer/build-linux-client.sh
 SKIP_BUILD=1 VERSION="$VERSION" bash installer/build-linux-server.sh
-(cd "$OUT" && sha256sum ./*.exe ./*.sh > SHA256SUMS.txt && ls -lh)
+# Only this version's installers, so the file can be attached to the release as it is
+(cd "$OUT" && sha256sum ./Crescent*Setup-"$VERSION".exe ./Crescent*Setup-"$VERSION".sh > SHA256SUMS.txt && ls -lh ./*-"$VERSION".*)
