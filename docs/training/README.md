@@ -1,0 +1,873 @@
+# The Crescent Lifestyle: staff training guide
+
+**For version 1.6.0.** This guide is for the person who trains and onboards staff. It walks through every part of the
+app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
+common problems.
+
+How to read the screenshots:
+
+- A **red outline** marks the button or field to press next.
+- Every name, email address, phone number and amount in them is made-up sample data (addresses end in `.example`).
+  Your screens will show your own staff, guests and prices.
+- Menus change with each person's role, so the left-hand menu in a screenshot may be longer or shorter than the
+  trainee's.
+
+## Contents
+
+- [Before you train](#before-you-train)
+- [Who uses what](#who-uses-what)
+- [Suggested training plan](#suggested-training-plan)
+- [Module 1: The basics (everyone)](#module-1-the-basics-everyone)
+- [Module 2: Point of Sale](#module-2-point-of-sale)
+- [Module 3: Front office](#module-3-front-office)
+- [Module 4: Kitchen](#module-4-kitchen)
+- [Module 5: Stock](#module-5-stock)
+- [Module 6: Billing and finance](#module-6-billing-and-finance)
+- [Module 7: Managers](#module-7-managers)
+- [Module 8: Administrators](#module-8-administrators)
+- [Practice day](#practice-day)
+- [Sign-off checklists](#sign-off-checklists)
+- [Problems and questions](#problems-and-questions)
+
+---
+
+## Before you train
+
+### Use a training copy, not the live system
+
+Everything done in the app is permanent and is recorded in the audit log: sales, voids, closed till sessions, goods
+received, staff accounts and roster rows cannot be deleted. Train on a **separate training server** so that practice
+sales and practice mistakes never mix with real takings.
+
+1. Install a second server on a spare computer, following [INSTALL.md](../../INSTALL.md) (Windows or Linux). Use a
+   different first administrator, for example `trainer@yourdomain`.
+2. Sign in as that administrator and prepare it the way the trainees will find the real system:
+   - **Settings:** company name, address, VAT and exchange rates ([Module 8](#81-company-settings)).
+   - **Inventory:** stock counts for the items the trainees will sell. A new install has every quantity at zero,
+     and the app will not sell stock it does not have.
+   - **Staff Roster:** a few shifts, so waiters can be picked on the till.
+   - **User Management:** one account per trainee, with the role they will have on the live system, and POS
+     terminals for Cashiers and Receptionists ([Module 8](#82-add-a-staff-account)).
+   - **Bookings:** two or three sample guests staying today, so room charges and the guest ledger have something to
+     show.
+3. Connect the receipt printer if you will train on printing ([INSTALL.md, Receipt printer](../../INSTALL.md#receipt-printer-pos-80c-80mm)).
+
+When training is over, give each person their **own account on the live server**. Never share accounts: every
+action is logged against the person who is signed in.
+
+### What to bring to each session
+
+- A computer or tablet per trainee, on the same network as the training server.
+- The training server's address (shown by the installer under **Client addresses**).
+- Each trainee's email and a first password. Trainees change it themselves in [Module 1](#15-change-your-password).
+- For POS training: some play money in USD, ZAR and BWP, so trainees can practise counting the drawer.
+
+---
+
+## Who uses what
+
+Each role sees only its own pages in the left-hand menu. ✓ means the role can open the page.
+
+| Page | Admin | General Manager | Receptionist | Cashier | Chef/Kitchen | Butler/Events | Butcher/Cafe | Finance |
+|---|---|---|---|---|---|---|---|---|
+| Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Bookings | ✓ | ✓ | ✓ | | | ✓ | | |
+| Guest Ledger | ✓ | ✓ | ✓ | | | | | ✓ |
+| Point of Sale | ✓ | ✓ | ✓ ¹ | ✓ ¹ | ✓ | ✓ | ✓ | ✓ |
+| Sales (void and return) | ✓ | ✓ | | | | | | |
+| Transactions | ✓ | ✓ | | | | | | |
+| Z-Reports | ✓ | ✓ | | | | | | ✓ |
+| Kitchen | ✓ | ✓ | | | ✓ | | | |
+| Inventory | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
+| Goods Receiving | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
+| Staff Roster | ✓ | ✓ ² | ✓ | | | | | ✓ |
+| Billing | ✓ | ✓ | ✓ | | | | | ✓ |
+| Quotations | ✓ | ✓ | ✓ | | | | | ✓ |
+| Analytics | ✓ | ✓ | | | | | | ✓ |
+| Reports | ✓ | ✓ | | | | | | ✓ |
+| Audit Logs | ✓ | ✓ | | | | | | |
+| User Management | ✓ | | | | | | | |
+| Settings | ✓ | | | | | | | |
+
+¹ Cashiers and Receptionists can only use the POS terminals an administrator has ticked for them.
+² Only Admins and General Managers can log shifts and enter hours worked; the others can only view the roster.
+
+Other rules worth telling trainees early:
+
+- Cashiers sell only. They cannot change the menu, and they cannot void or refund a sale: a manager does that.
+- Only the person who opened a till session, or a manager, can close it.
+- Stock cannot go below zero.
+
+## Suggested training plan
+
+Run Module 1 with everyone together, then split by role. Times include hands-on practice.
+
+| Session | Who | Modules | Time |
+|---|---|---|---|
+| 1 | Everyone | [1 The basics](#module-1-the-basics-everyone) | 30 min |
+| 2 | Cashiers, Receptionists, waiters, anyone working a till | [2 Point of Sale](#module-2-point-of-sale) | 60 to 90 min |
+| 3 | Receptionists, Butler/Events | [3 Front office](#module-3-front-office) | 60 min |
+| 4 | Chef/Kitchen | [4 Kitchen](#module-4-kitchen) | 20 min |
+| 5 | Chef/Kitchen, Butcher/Cafe, Finance | [5 Stock](#module-5-stock) | 45 min |
+| 6 | Finance, Receptionists | [6 Billing and finance](#module-6-billing-and-finance) | 60 min |
+| 7 | General Managers, Admins | [7 Managers](#module-7-managers) | 60 min |
+| 8 | Admins | [8 Administrators](#module-8-administrators) | 45 min |
+| 9 | Everyone, in their roles | [Practice day](#practice-day), then [sign-off](#sign-off-checklists) | 2 hours |
+
+---
+
+## Module 1: The basics (everyone)
+
+**Goal:** the trainee can sign in, find their way around, change their password and sign out safely.
+
+### 1.1 Sign in
+
+1. Open the browser and go to the server address the trainer gives you.
+2. Type your **Email** and **Password**. The eye icon shows the password while you type.
+3. Press **Sign in**.
+
+![Sign-in screen](images/sign-in.png)
+
+### 1.2 Forgot your password
+
+1. On the sign-in screen press **Forgot password?**.
+2. Enter your email and press **Request password reset**.
+3. An administrator is told and sets a new password for you ([Module 8](#84-password-reset-requests)). They give it to
+   you in person; then you change it ([1.5](#15-change-your-password)).
+
+![Password reset request sent](images/forgot-password-sent.png)
+
+### 1.3 Find your way around
+
+The **menu** on the left lists the pages your role may open, grouped as Front Office, Operations, Finance and Admin.
+The small button under the logo folds the menu away to give more room.
+
+The **bar at the top** always shows:
+
+![Top bar](images/header.png)
+
+| Item | What it means |
+|---|---|
+| **Online** / **Offline** | Whether the computer can reach the server. See [Offline](#the-top-bar-says-offline). |
+| Name and role | Who is signed in. Check it is you before you start. |
+| **My activity** | Everything you have done in the app ([1.6](#16-my-activity)). |
+| **Change password** | Change your own password ([1.5](#15-change-your-password)). |
+| **Sign out** | Always sign out when you leave the computer. |
+| Bell | Guest notifications the app has recorded, such as booking and payment confirmations. |
+| Red triangle and number | Stock items at or below their minimum level ([Module 5](#51-low-stock-alerts)). |
+
+### 1.4 The Dashboard
+
+The Dashboard opens after sign-in. The four cards sum up the day: money taken, confirmed reservations, open POS tickets
+and stock warnings. Under them, the reservation list can be searched and filtered by department, facility and status.
+
+![Dashboard](images/gm-dashboard.png)
+
+### 1.5 Change your password
+
+Do this the first time you sign in, and whenever you think someone may know your password.
+
+1. Press **Change password** in the top bar.
+2. Enter your **Current password**, then the **New password** twice (at least 8 characters).
+3. Press **Update password**.
+
+![Change password](images/change-password.png)
+
+### 1.6 My activity
+
+**My activity** lists every action you have taken: sign-ins, sales, bookings and so on. You can search it and export it
+as CSV. It is a good way to check that something you did was saved.
+
+![My activity](images/my-activity.png)
+
+### 1.7 Automatic sign-out
+
+If nobody touches the app for **15 minutes** it signs you out, to protect the account on shared computers. In the last
+minute a box asks **Still there?**: press **Stay signed in** to carry on, or **Sign out now**.
+
+> **Trainer tip:** make each trainee sign in, change their password, open My activity and sign out. Check the name
+> in the top bar is theirs.
+
+---
+
+## Module 2: Point of Sale
+
+**Who:** Cashiers, Receptionists, waiters and anyone who takes money.
+**Goal:** the trainee can open a till, sell in any currency, print a receipt, charge a meal to a room, take payment for
+a stay, sell entrance tickets to walk-in and drive-in visitors, and close the till with a correct count.
+
+The resort has nine POS terminals: **Dining Room, Espresso Bar, The Butchery, Conferences, Suite Room Rate, Entrance
+Gate, Pool, Boma and Mini Island.** Cashiers and Receptionists see only the terminals they have been given.
+
+### 2.1 Open a till session
+
+Every shift starts by opening a session on the terminal, with the cash already in the drawer (the float).
+
+1. Go to **Point of Sale** and pick the terminal at the top (for example **Espresso Bar**).
+2. Count the drawer and type the opening cash for each currency (**Opening cash (USD)**, **(ZAR)**, **(BWP)**). Leave
+   a currency blank if there is none.
+3. Press **Open POS session**.
+
+![Open a POS session](images/pos-open-session.png)
+
+The bar above the menu now reads *Espresso Bar session opened by ...*. Nothing can be sold on a closed terminal.
+
+![An open terminal](images/pos-terminal.png)
+
+### 2.2 Ring up a sale
+
+1. Find items by searching or by category, and press **+ ADDCART** on each. Use **-** and **+** in the cart to change
+   the quantity.
+2. Optional: type cooking notes or special requests under an item (**Add cooking specs / notes...**).
+3. In **Clerk Waiter ID**, pick the person serving the guest. Their name prints on the receipt as *Served by*.
+4. Type the **Table or location** and, if you like, the **Customer Name**.
+5. Check the **Currency** and choose the **Payment** method: Cash, Card or Mobile Pay.
+6. For cash, type the **Amount Tendered**. The app shows the **Change** to give back.
+7. Press **Transmit Ticket Order**.
+
+In this example two coffees and a croissant come to $32.50; the guest pays $40 cash and gets $7.50 change:
+
+![A cash sale ready to send](images/pos-cart-cash.png)
+
+### 2.3 Receipt and tax invoice
+
+After the sale the receipt opens.
+
+- **Print receipt** prints it on the 80 mm receipt printer.
+- **View A4 Tax Invoice** shows a full-page invoice with the company's VAT and TIN numbers. Press **Download PDF** to
+  save or email it.
+- **Close** goes back to the till. The last sale stays at the bottom of the cart (*Retrieval*) with **Receipt** and
+  **Invoice** buttons, in case the guest asks again.
+
+![Receipt](images/pos-receipt.png)
+
+![A4 tax invoice](images/pos-invoice-a4.png)
+
+### 2.4 Take payment in Rand or Pula
+
+1. Before sending the order, change **Currency** to ZAR or BWP. Prices are converted at the rate set by the
+   administrator.
+2. Type the amount tendered in that currency. The change is worked out in the same currency.
+
+Here two croissants cost P231.20; the guest pays P250 and gets P18.80 change:
+
+![A sale in Botswana Pula](images/pos-cart-bwp.png)
+
+> Count the drawer per currency. At closing time the app expects each currency separately.
+
+### 2.5 Charge a meal to a guest's room
+
+On the **Dining Room** terminal a meal can go on the guest's bill instead of being paid now.
+
+1. Add the items and any cooking notes (here *Medium rare, no mushrooms*).
+2. Pick the waiter.
+3. Tick **To Room?** under **Ticket Route**.
+4. In **Room suite ledger**, pick the guest and room (only guests staying now are listed).
+5. Press **Validate Room Charge**.
+
+![Charging a meal to Suite 105](images/pos-room-charge.png)
+
+The charge appears on the guest's folio ([3.3](#33-guest-ledger-the-guests-bill)) and their invoice in Billing.
+Dining Room orders, room charges and table orders alike, also appear on the Kitchen board ([Module 4](#module-4-kitchen)).
+
+### 2.6 Take payment for a stay
+
+The **Suite Room Rate** terminal lists every booking that still owes money, instead of a menu.
+
+1. Pick the **Suite Room Rate** terminal and open its session.
+2. Find the guest (search, or filter by department or facility) and press **ADD TICKET** on their booking.
+3. Choose the payment method and currency.
+4. Press **Transmit Ticket Order**.
+
+![Unpaid stays on the Suite Room Rate terminal](images/pos-suite-room-rate.png)
+
+![Taking payment for a stay](images/pos-stay-payment.png)
+
+### 2.7 Sell entrance tickets at the gate
+
+The **Entrance Gate** terminal sells day-visitor tickets instead of a menu: **Adult**, **Child (9-17 yrs)** and
+**Child (under 9)**, which is free. Visitors either walk in or drive in. For a car, the ticket records the vehicle's
+registration number, so the gate can tell which car a ticket belongs to.
+
+1. Pick **Entrance Gate** and open its session ([2.1](#21-open-a-till-session)).
+2. Press **+** on each ticket type once per visitor. The **Entrance Ticket** panel on the right adds them up.
+3. Choose the **Payment Method** and the **Gate Clerk** selling the ticket.
+4. Under **Arrival**, leave **Walk-in** for visitors on foot. For visitors in a car, press **Drive-in** and type the
+   **Vehicle Reg Number** as it reads on the number plate.
+5. Optional: type a **Customer / Group Name**, for example the family's surname.
+6. Check the **Currency**. For cash, type the **Amount Tendered**; the change is shown.
+7. Press **Charge ... & Issue Ticket**. When only under-9s are coming in, the button reads **Issue Free Entry Pass**.
+
+In this example a family of two adults and a teenager walks in and pays $13 with a $20 note:
+
+![Entrance tickets for a walk-in family](images/entrance-walk-in.png)
+
+Here two adults and a toddler drive in and pay by card. The registration number is filled in:
+
+![Entrance tickets for a drive-in, with the vehicle's registration number](images/entrance-drive-in.png)
+
+The receipt shows how the visitors arrived and, for a drive-in, the registration number. The registration number is
+also printed on the A4 tax invoice.
+
+![Entrance receipt for a drive-in](images/entrance-receipt.png)
+
+After each ticket the panel goes back to **Walk-in** with an empty registration number, ready for the next visitors.
+**Clear** does the same without selling.
+
+> **Rules to stress:** a drive-in ticket cannot be issued without the registration number. Type only letters, digits,
+> spaces and hyphens; capitals and extra spaces are fixed automatically, so `b 482  dkt` is saved as `B 482 DKT`. To
+> find a car's ticket later, a manager searches the registration number in Sales or Transactions, with or without
+> spaces ([7.2](#72-void-a-sale-or-take-items-back)).
+
+### 2.8 Close the till at the end of the shift
+
+1. On the terminal press **Close session**.
+2. Count **all** the cash in the drawer, including the opening float, and type the total for each currency in
+   **Cash counted (USD / ZAR / BWP)**.
+3. If something is off, say why in **Notes**.
+4. Press **Submit count and close**, then confirm.
+
+![Closing the session with a cash count](images/pos-close-session.png)
+
+The **Z-report** for the session opens. It shows the sales, voids and returns, the expected and counted cash per
+currency and the difference (**Balanced**, **Short** or **Over**), the payments by method and the items sold. Download
+it as **PDF** or **XLSX** for the cash-up envelope.
+
+![Z-report](images/z-report.png)
+
+In this example the drawer was $2.50 short in USD; the cashier wrote that in the notes. The terminal now shows as
+closed until the next session is opened.
+
+![The terminal after closing](images/z-report-after-close.png)
+
+> **Rules to stress:** only the person who opened the session, or a manager, can close it. A cashier who made a
+> mistake on a sale asks a manager to void it or take items back ([Module 7](#72-void-a-sale-or-take-items-back));
+> they never "fix" it by ringing up a negative sale or by adjusting the count.
+
+---
+
+## Module 3: Front office
+
+**Who:** Receptionists; Butler/Events for bookings.
+**Goal:** the trainee can take a booking, find and update it, read a guest's bill, settle it, and prepare a quotation.
+
+### 3.1 Make a booking
+
+1. Go to **Bookings** and press **New Strategic Booking**.
+2. Fill in the guest: **Guest Primary Name**, **Email Address** and **Contact Phone Number**.
+3. Choose the **Service Division**: Accommodation, Conferencing, Meals, Weddings, Parties, Photo Shoot, Pool, Boma,
+   Mini Island, Cafe or Restaurant.
+4. In **Location Details / Spec Notes** say what is booked, for example *Suite 105*, *Conference Hall A, 40 delegates*
+   or *Table 4 at 19:00*.
+5. Pick the **Assigned Staff Host**, if any.
+6. Set **Check-In / Start** and **Check-Out / End**, the **Pricing (USD Base)** and the **Billing Currency**.
+7. Press **Confirm Booking & Alerts**.
+
+![New booking form](images/booking-form.png)
+
+The booking is saved as **Confirmed**, and a green banner records a confirmation notice for the guest. The app does
+not send email itself, so confirm with the guest the way the resort normally does. Press **Acknowledge Alert** to
+clear the banner.
+
+![Booking confirmed](images/booking-confirmation.png)
+
+### 3.2 Find and update bookings
+
+Bookings show as cards or, with the button on the right, as a list. Search by guest, email, facility or booking ID,
+and filter by department, facility or status.
+
+To change a booking's status, use the status menu on its card: **Pending**, **Confirmed**, **Completed** (the guest has
+left or the event is over) or **Cancelled**. Cancelled bookings are left out of revenue.
+
+![Bookings as cards](images/bookings-grid.png)
+
+![Bookings as a list](images/bookings-list.png)
+
+### 3.3 Guest Ledger: the guest's bill
+
+The **Guest Ledger** shows each guest's folio: the room or event price, POS charges put on the room, what has been paid
+and what is still owed. The cards at the top count in-house guests, money collected, money outstanding and fully paid
+folios. **Unpaid**, **Partial** and **Fully paid** filter the list.
+
+1. Click a guest's row. Their folio opens on the right with every charge listed.
+2. **POS Receipt** and **Tax Invoice** print or save the bill.
+
+![A guest's folio](images/guest-ledger-folio.png)
+
+### 3.4 Settle a guest's bill at check-out
+
+1. With the folio open, press **Settle Guest Balance on POS**.
+2. Check the balance, then choose the **Settlement payment mode** and the **Billing currency**.
+3. Press **Confirm Settlement**.
+
+![Settling the folio](images/folio-settle.png)
+
+> Take the money **once**: either here or in Billing ([6.1](#61-invoices)). Both clear the same balance.
+
+### 3.5 Quotations
+
+Use a quotation to give a customer prices before they book, for example for a conference or wedding.
+
+1. Go to **Quotations**.
+2. Enter the **Customer name**, and email and phone if you have them. Choose the **Currency** and **Valid until** date.
+3. Add lines: pick from **Add from price list**, or type a **Description**, **Qty** and **Unit price**. **Add line**
+   adds another.
+4. Write any **Notes / terms** to print on the quotation, such as deposit terms.
+5. Press **Save quotation**.
+
+![New quotation](images/quotation-form.png)
+
+The quotation gets a number (for example *QUO-CRES-2026-0001*) and appears under **Saved quotations**. Click it to see
+the lines.
+
+- **PDF** downloads it to send to the customer.
+- The status menu tracks it: **Draft**, **Sent**, **Accepted** or **Declined**.
+- **Edit** changes it, unless it has been accepted.
+
+![Saved quotation](images/quotation-saved.png)
+
+### 3.6 The staff roster (view)
+
+Receptionists and Finance can see who is on which shift under **Staff Roster**. Managers add shifts
+([7.1](#71-staff-roster)).
+
+---
+
+## Module 4: Kitchen
+
+**Who:** Chef/Kitchen.
+**Goal:** the trainee can move orders through the kitchen board and knows what each column means.
+
+The **Kitchen** board shows every order placed on the **Dining Room** terminal, both table orders and room charges.
+Each card shows the order number, the table or room, the waiter, the items, cooking notes (yellow) and how long ago it
+came in.
+
+| Column | Meaning | Buttons on the card |
+|---|---|---|
+| **Pending** | New order, not started | **Start preparing**, **Pause** |
+| **Processing** | Being cooked | **Ready for collection**, **Pause** |
+| **Ready for Collection** | Plated, waiting for the waiter | **Mark collected**, **Send back** (to Processing) |
+| **Paused** | On hold (guest asked to wait, item missing) | **Resume** |
+
+1. When you start an order press **Start preparing**.
+2. When it is ready press **Ready for collection**. The card shows who marked it ready and when.
+3. When the waiter takes it press **Mark collected**. The order leaves the board.
+
+![New orders waiting](images/kitchen-pending.png)
+
+![An order ready for collection](images/kitchen-board.png)
+
+> Read the yellow notes aloud during training: they carry the guest's cooking requests.
+
+---
+
+## Module 5: Stock
+
+**Who:** Chef/Kitchen, Butcher/Cafe, Finance and managers.
+**Goal:** the trainee can read stock alerts, check stock levels and record a delivery.
+
+### 5.1 Low stock alerts
+
+The red triangle in the top bar counts items at or below their minimum level. Press it to open the alert list: each
+alert shows the current stock and the safety limit. **Locate SKU** finds the item in Inventory.
+
+![Low stock alerts](images/low-stock-alerts.png)
+
+### 5.2 Inventory
+
+**Inventory** lists every stock item with its supplier, cost and a stock bar against its minimum level. Search by
+name, SKU or supplier, and filter by department, supplier and stock status (**Healthy**, **Critical (at/below
+minimum)**, **Out of stock**).
+
+![Items at or below their minimum](images/inventory-critical.png)
+
+The buttons on each card make quick corrections after a stock check: **-1** takes one unit off (breakage, spoilage),
+**Delivery +5** adds five. Use them for corrections only. Record real deliveries under Goods Receiving
+([5.3](#53-goods-receiving)), so there is a delivery record with a supplier and a cost.
+
+**Generate Purchase Order** drafts an order for every low item, with suggested quantities, to help decide what to
+order.
+
+![Draft purchase order](images/purchase-order.png)
+
+> **Careful:** **Dispatch & Update Stock** adds the order quantities to stock straight away, as if the goods had
+> already arrived. In training, press **Close Draft**. On the live system, record the delivery in Goods Receiving when
+> it arrives, and do not also dispatch the purchase order, or the stock is counted twice. **Bulk Intake +10** in the
+> alert list also adds stock immediately.
+
+To add a new stock item press **Add Strategic SKU**, fill in the name, SKU, division, opening stock, minimum level
+(**Alert Floor Trigger**), unit, cost and supplier, and press **Commit SKU & Register Alert**. Many items at once can be
+loaded with **Import XLSX**; **Template** downloads the spreadsheet layout to fill in.
+
+![Adding a stock item](images/inventory-add-item.png)
+
+### 5.3 Goods receiving
+
+Record every delivery when it arrives, with the supplier's delivery note in hand.
+
+1. Go to **Goods Receiving**.
+2. Enter the **Supplier**, the **Delivery note / invoice no.** and the **Date received**.
+3. For each item delivered, choose the **Item**, then enter the **Quantity** and **Unit cost**. **Add line** adds
+   another item. An item that is not listed must be added under Inventory first.
+4. Add **Notes** if needed (damaged goods, short delivery).
+5. Check the **Total cost** against the supplier's note and press **Receive goods**.
+
+![Recording a delivery](images/receive-goods.png)
+
+The delivery gets a GRN number and the stock goes up at once. **Received goods** below keeps the history; search it by
+GRN, supplier or item. A delivery cannot be deleted, so check the lines before pressing the button.
+
+![Delivery recorded](images/received-goods-list.png)
+
+---
+
+## Module 6: Billing and finance
+
+**Who:** Finance, Receptionists (invoices) and managers.
+**Goal:** the trainee can settle a guest invoice, raise an invoice by hand, read Z-reports and run reports.
+
+### 6.1 Invoices
+
+When a meal is charged to a room, the app raises a **Draft** invoice for that guest with the room price and the POS
+charges, and adds later charges to it. **Billing** lists all invoices; search them and filter by department, facility
+and status. **Export ... as PDF / XLSX** exports the list.
+
+To settle an invoice:
+
+1. Click the invoice on the left.
+2. Check the lines and the total.
+3. In **Amount due**, choose the invoice currency and payment method. For cash, enter the cash received.
+4. Press **Execute Settlement Payout**.
+
+![A draft invoice](images/billing-invoice.png)
+
+The invoice is marked paid (**Cleared**) and the guest's folio is cleared too. **Download PDF** or **Download XLSX**
+gives the customer a copy.
+
+![A paid invoice](images/billing-paid.png)
+
+To raise an invoice by hand, press **Compile Room Ledger Invoice**, pick the guest's check-in (or type a recipient),
+choose the currency, add the lines, and press **Synthesize Ledger Draft**.
+
+![Compiling an invoice by hand](images/billing-compile.png)
+
+### 6.2 Z-reports
+
+**Z-Reports** lists every closed till session: terminal, cashier, when it closed, receipts, net sales and the cash
+result (**Balanced**, **Short** or **Over**, with the amount). Filter by date, terminal, cashier or cash result, and
+**View**, download as **PDF** or **XLSX**. Check every Short or Over against the cashier's note.
+
+![Z-report list](images/z-reports-list.png)
+
+### 6.3 Analytics
+
+**Analytics** shows revenue by service and department over time. Filter by department, facility and status, choose the
+period on the chart, and export with **Export Excel Formats**. The two buttons at the top open the daily revenue trend
+and the consolidated revenue reports.
+
+![Analytics](images/analytics.png)
+
+### 6.4 Reports
+
+1. Go to **Reports** and choose the period: **Today**, **Last 7 days**, **Last 30 days**, **This month**, **Last
+   month**, **This year**, **All time**, or your own **From** and **To** dates.
+2. Find the report. Some can be narrowed, for example by department or point of sale.
+3. Press **View** to read it on screen, **PDF** to download it, or **Excel** for a spreadsheet.
+
+Reports cover revenue, departments, POS terminals, sales (with voids, returns and payment methods), Z-reports,
+invoices, quotations, bookings, stock, goods received and the staff roster with hours.
+
+![Reports](images/reports.png)
+
+![The Sales Report](images/report-sales.png)
+
+![The Z-Report Summary](images/report-z-summary.png)
+
+---
+
+## Module 7: Managers
+
+**Who:** General Managers and Admins.
+**Goal:** the trainee can log shifts, void and refund sales correctly, and check what happened.
+
+### 7.1 Staff roster
+
+1. Go to **Staff Roster** and press **Log Shift**.
+2. Enter the **Staff Legal Name**, **Duty / Desig Role**, **Operational Wing** (department), **Shift Segment**,
+   **Emergency Mobile** and **Base Hourly Rate (USD)**.
+3. Press **Commit Roster Row**.
+
+![Logging a shift](images/roster-form.png)
+
+Type the hours each person worked in **Hrs Registered**; the estimated pay updates. Roster rows cannot be deleted.
+
+![The staff roster](images/roster-list.png)
+
+### 7.2 Void a sale or take items back
+
+**Sales** lists every sale from every terminal, with totals for sales, returns, voids and net sales, and a total per
+terminal. Filter by date, terminal and status, search by receipt, customer, vehicle reg, item or cashier, and export to
+PDF or Excel.
+
+![Sales](images/sales-list.png)
+
+**Return** gives back some items from a sale (the guest sent a drink back):
+
+1. Press **Return** on the sale.
+2. In **Return now**, enter how many of each item come back. The refund is shown.
+3. Give a **Reason**.
+4. Untick **Put the items back into stock** if they cannot be sold again.
+5. Press **Process return** and confirm.
+
+![Taking an item back](images/sales-return.png)
+
+**Void** cancels the whole sale (rung up twice, or by mistake):
+
+1. Press **Void** on the sale.
+2. Give a **Reason**, and choose whether the items go back into stock.
+3. Press **Void sale** and confirm.
+
+![Voiding a sale](images/sales-void.png)
+
+Neither can be undone. Both show on the sale, in Transactions, on the Z-report and in the audit log, with your name and
+the reason. A sale that has had a return cannot be voided, and a payment for a stay can only be voided.
+
+![Sales after a return and a void](images/sales-after.png)
+
+### 7.3 Transactions
+
+**Transactions** lists every sale, room charge, return and void in time order, with who did it, the payment and the
+amount. Filter by date, terminal and type, and **Export CSV**.
+
+![Transactions](images/transactions.png)
+
+### 7.4 Audit logs
+
+**Audit Logs** records every action by every user: sign-ins and sign-outs, sales, voids, settlements, closed sessions,
+stock changes and user changes. Filter by user, department, action and role, or search. **Export CSV** saves what is
+shown; **Insert Audit Note** adds a manual note, for example after a cash check. Entries cannot be edited or deleted.
+
+![Audit logs](images/audit-logs.png)
+
+---
+
+## Module 8: Administrators
+
+**Who:** Admins.
+**Goal:** the trainee can set up the company, manage staff accounts and terminals, and handle password resets.
+
+### 8.1 Company settings
+
+1. Go to **Settings**.
+2. Enter the **Company name**, **Company address**, **Contact number**, **Email**, **VAT number** and **TIN number**.
+   The preview on the right shows how they print on receipts.
+3. Set the **VAT rate (%)** and the exchange rates: **South African Rand (ZAR)** and **Botswana Pula (BWP)**, as units
+   per 1 USD. Leave BWP blank to hide Pula.
+4. Tick **Prices include VAT** if menu prices include VAT; receipts and invoices then show the VAT contained in the
+   price. VAT is never added on top. Leave it unticked to charge and show no VAT.
+5. Press **Save settings**.
+
+![Company settings](images/settings.png)
+
+Update the exchange rates whenever the resort changes them. Sales already made keep the rate they were made at.
+
+### 8.2 Add a staff account
+
+1. Go to **User Management** and press **Add user**.
+2. Enter the **Full name**, **Email** and a first **Password**, and choose the **Role**.
+3. For a Cashier or Receptionist, tick the **POS terminals** they may use.
+4. Press **Create user**. Give the person their password in private and ask them to change it at first sign-in.
+
+![Adding a staff account](images/add-user.png)
+
+The list shows each user's role (change it with the menu), terminals, last sign-in and status.
+
+- **Reset** sets a new password.
+- **Suspend** blocks a person who has left. Accounts are suspended, not deleted, so their history stays.
+
+![Staff accounts](images/users-list.png)
+
+### 8.3 Assign POS terminals
+
+Press **Assign** in a Cashier's or Receptionist's **POS terminals** column. Tick the terminals and press **Save
+terminals**. With nothing ticked, the person cannot sell.
+
+![Assigning terminals](images/assign-terminals.png)
+
+### 8.4 Password reset requests
+
+When someone uses **Forgot password?**, their request appears at the top of User Management.
+
+1. Check it is really them, in person or by phone.
+2. Press **Set new password**, type a new password and press **Save password**.
+3. Give them the password in private, and ask them to change it after signing in.
+
+**Dismiss** removes a request you did not make or will not act on.
+
+![A password reset request](images/users-reset-request.png)
+
+![Setting a new password](images/reset-password.png)
+
+---
+
+## Practice day
+
+Run this on the training server with each trainee in their own role. Each step lists what to check afterwards.
+Swap the names for your own sample guests and stock.
+
+| # | Who | Task | Check |
+|---|---|---|---|
+| 1 | Receptionist | Book Suite 105 for three nights from today for a sample guest, $480 in USD. Book a restaurant table for tonight. | Both bookings show **Confirmed** on the Dashboard. |
+| 2 | Cashier | Open the Espresso Bar with a float of $100 and P200. Sell two coffees and a croissant for cash in USD, giving change. Print the receipt. | The receipt shows the right change and *Served by* the cashier. |
+| 3 | Cashier | Sell a croissant for Pula cash. Sell another order by card. | Change is shown in Pula. |
+| 4 | Cashier (gate) | Open the Entrance Gate. Sell tickets to a family walking in, for cash with change, and to a car of visitors driving in, by card with its registration number. | The drive-in receipt shows **Drive-in** and the registration number; the walk-in receipt shows **Walk-in** and no registration number. |
+| 5 | Receptionist | On the Dining Room, charge a dinner with a cooking note to the Suite 105 guest. Ring up a table order paid by card. | The charge is on the guest's folio. |
+| 6 | Chef | Start preparing the room-service order, mark it ready, then collected. Pause and resume the table order. | Each order moves to the right column. |
+| 7 | Chef | Receive a delivery of two low items with a delivery note number. | Stock goes up; the low stock count falls. |
+| 8 | Manager | Take one drink back from the table order (not back into stock) and void the card sale with a reason. | Both show in Sales, Transactions and Audit Logs. |
+| 9 | Cashier | Close the Espresso Bar. Count the drawer and enter one currency $2.50 short, with a note. | The Z-report shows the void and **Short -2.50**. |
+| 10 | Finance | Settle the Suite 105 guest's invoice by card. Run today's Sales Report and Z-Report Summary. | The folio shows **Fully paid**; the report totals match the Z-reports. |
+| 11 | Receptionist | Prepare a conference quotation with two lines and deposit terms, and download the PDF. Mark it **Sent**. | The quotation has a number and the PDF opens. |
+| 12 | Admin | Handle a password reset request and suspend a leaver's practice account. | The user cannot sign in while suspended. |
+
+## Sign-off checklists
+
+Tick each item when the trainee has done it alone, without help. Keep the signed copy on their staff file.
+
+**Everyone**
+
+- [ ] Signs in and checks their name in the top bar
+- [ ] Changes their own password
+- [ ] Opens My activity and finds their last action
+- [ ] Knows the 15-minute automatic sign-out and signs out when leaving
+- [ ] Knows what Offline means and what to do
+
+**Cashier**
+
+- [ ] Opens a session with the correct float in each currency
+- [ ] Rings up a cash sale with change, a card sale and a sale in ZAR or BWP
+- [ ] Picks the right clerk or waiter, and adds a note to an item
+- [ ] At the Entrance Gate, issues tickets to walk-in and drive-in visitors, with the vehicle's registration number
+- [ ] Prints a receipt and shows an A4 tax invoice
+- [ ] Closes the session with a correct count and reads the Z-report
+- [ ] Knows to call a manager for a wrong sale
+
+**Receptionist** (Cashier items for their terminals, plus)
+
+- [ ] Makes a booking and changes its status
+- [ ] Charges a meal to a room
+- [ ] Takes payment for a stay on Suite Room Rate
+- [ ] Opens a guest's folio and settles it once
+- [ ] Prepares and downloads a quotation
+
+**Chef/Kitchen**
+
+- [ ] Moves an order through Pending, Processing, Ready for Collection and collected
+- [ ] Pauses and resumes an order, and sends one back
+- [ ] Reads the low stock alerts
+- [ ] Records a delivery in Goods Receiving
+- [ ] Knows not to dispatch a purchase order for goods that have not arrived
+
+**Butcher/Cafe**
+
+- [ ] Sells on their terminal and closes the session
+- [ ] Checks stock levels and records a delivery
+
+**Butler/Events**
+
+- [ ] Makes an event booking with the right department and host
+- [ ] Sells on a terminal
+
+**Finance**
+
+- [ ] Settles an invoice in the right currency and method
+- [ ] Reviews Z-reports and follows up Short and Over
+- [ ] Runs, views and downloads reports for a period
+
+**General Manager**
+
+- [ ] Logs a shift and enters hours
+- [ ] Processes a return and a void with a reason
+- [ ] Reads Transactions and Audit Logs
+- [ ] Closes a session that a cashier left open
+
+**Admin**
+
+- [ ] Updates company settings and exchange rates
+- [ ] Creates a user, assigns terminals, resets a password and suspends a user
+
+Trainee: __________________  Trainer: __________________  Date: __________
+
+---
+
+## Problems and questions
+
+### I cannot see a page that a colleague can see
+
+Pages depend on the role ([Who uses what](#who-uses-what)). If you need a page for your work, ask an administrator to
+check your role.
+
+### The terminal I need is not listed on Point of Sale
+
+Cashiers and Receptionists only see the terminals assigned to them. An administrator adds it
+([8.3](#83-assign-pos-terminals)).
+
+### The top bar says Offline
+
+The computer cannot reach the server. A yellow banner explains that changes are not saved until the connection
+returns. Keep the page open, do not refresh it, and tell IT or a manager. Check the network cable or Wi-Fi first.
+
+### A red banner says "Your last change was not saved"
+
+The server did not accept the change, for example because someone else changed the same thing first or stock ran out.
+The screen now shows the latest data. Check it and do the step again.
+
+### The item cannot be sold because it is out of stock
+
+Stock cannot go below zero. If the item is really there, record the delivery under Goods Receiving or ask someone
+with Inventory access to correct the count.
+
+### The gate will not issue a drive-in ticket
+
+Type the vehicle's registration number under **Arrival**. It may hold only letters, digits, spaces and hyphens, up
+to 20 characters. If the visitors came on foot after all, press **Walk-in**.
+
+### "Close session" is greyed out
+
+Only the person who opened the session, or a manager, can close it. Hover over the button to see who opened it.
+
+### I made a mistake on a sale
+
+Do not ring up another sale to cancel it. Ask a manager to void the sale or take the items back
+([7.2](#72-void-a-sale-or-take-items-back)); they need the receipt number and the reason.
+
+### My count does not match at closing
+
+Count again, including the opening float, per currency. If it still differs, enter what is really in the drawer and
+explain in **Notes**. The Z-report shows the difference and the manager follows it up.
+
+### I was signed out by myself
+
+Nobody touched the app for 15 minutes. Sign in again. Your saved work is still there.
+
+### The receipt does not print
+
+See [Receipt printer](../../INSTALL.md#receipt-printer-pos-80c-80mm) in INSTALL.md. Meanwhile, the last sale's
+receipt can be shown again from the *Retrieval* box under the cart, or downloaded as an A4 invoice.
+
+### Can I delete a staff member, a roster row, a delivery or an audit entry?
+
+No, by design: they are part of the record. Suspend a staff account instead, and correct stock with a new delivery or
+an inventory correction.
+
+### I forgot my password
+
+Use **Forgot password?** on the sign-in screen ([1.2](#12-forgot-your-password)) and see an administrator.
+
+---
+
+## Updating this guide
+
+The screenshots are generated, not taken by hand. After a release changes the screens, run
+[`capture/capture.sh`](capture/README.md) to remake them all on a throwaway copy of the app, then update any text
+here that describes a changed screen.

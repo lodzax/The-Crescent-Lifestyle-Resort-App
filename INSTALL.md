@@ -3,11 +3,12 @@
 ## What you need
 - **Server:** switched on whenever staff work, with about 1 GB of free disk, running either
   - 64-bit Windows 10/11 or Windows Server 2016 or newer, or
-  - 64-bit x86 Linux with systemd (for example Ubuntu 20.04, Debian 11, Fedora, RHEL 8, openSUSE, Arch or newer).
+  - 64-bit x86 Linux with systemd and glibc 2.28 or newer (for example Ubuntu 20.04, Debian 11, Fedora, RHEL 8,
+    openSUSE, Arch or newer).
 - **Clients:** any computer or tablet on the same network with a current web browser.
 
 ## Windows server
-1. Run `CrescentServerSetup-1.5.0.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
+1. Run `CrescentServerSetup-1.6.0.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
    may warn: choose **More info > Run anyway**.
 2. Enter the first administrator's name, email and password, and the web port (default 8080).
 3. When it finishes, open **Client addresses** to see what the other computers should type.
@@ -15,33 +16,171 @@
    network as **Private** (the firewall rule does not open public networks).
 
 A new install has the menu and stock list with **all quantities at zero**, and no bookings, guests, orders or staff.
-Enter stock counts under Inventory, add staff to the roster and create accounts under User Management.
+Enter stock counts under Inventory, add staff to the roster and create accounts under User Management. Then train
+staff with the [staff training guide](docs/training/README.md).
 
 ## Linux server
-1. Copy `CrescentServerSetup-1.5.0.sh` to the server and run `sudo bash CrescentServerSetup-1.5.0.sh`.
-2. Enter the first administrator's email, name and password, and the web port (default 8080).
-3. When it finishes it lists the addresses for the other computers (also saved in
+One self-contained installer, `CrescentServerSetup-1.6.0.sh` (about 30 MB), sets up the app, its MariaDB database, a
+systemd service and a daily backup. Node.js 22 is inside it, so the server needs no Node.js, web server or containers.
+
+### Before you start
+| Requirement | Minimum |
+|---|---|
+| Processor | 64-bit x86 (`x86_64`); ARM is not supported |
+| Operating system | systemd-based: Ubuntu 20.04, Debian 11, RHEL 8, Fedora, openSUSE, Arch or Manjaro, or newer |
+| C library | glibc 2.28 or newer, for the bundled Node.js |
+| Disk | about 1 GB free, plus room for 30 daily database backups |
+| Database | MariaDB or MySQL already installed, or internet access so the installer can install MariaDB |
+| Network | wired to the resort LAN, with a fixed address (a DHCP reservation on the router) |
+| Access | an account that can use `sudo` |
+
+Check the server:
+
+```bash
+uname -m                        # must print x86_64
+systemctl --version | head -1   # systemd is present
+ldd --version | head -1         # glibc 2.28 or newer
+df -h /opt /var/lib             # at least 1 GB free
+for c in tar xz ss ip runuser useradd od; do command -v "$c" >/dev/null || echo "missing: $c"; done
+```
+
+If a command is missing, install it: `sudo apt-get install -y xz-utils iproute2` on Debian or Ubuntu,
+`sudo dnf install -y xz iproute` on Fedora or RHEL.
+
+- **Arch or Manjaro:** run `sudo pacman -Syu` first. The installer's MariaDB install fails on a partly updated system.
+- **MariaDB or MySQL already running:** it is used as it is, with a new `crescent` database and user. The installer
+  signs in as root over the local socket. If root needs a password, put it in `/root/.my.cnf` first and run
+  `sudo chmod 600 /root/.my.cnf`:
+  ```ini
+  [client]
+  user=root
+  password=YOUR-DATABASE-ROOT-PASSWORD
+  ```
+- **Firewall:** if `ufw` or `firewalld` is active, the web port is opened to private network addresses only
+  (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). Otherwise no rules are changed, so on a server with a public address,
+  block the port from the internet yourself.
+
+### Install
+1. Copy the installer and its checksum file to the server:
+   ```bash
+   scp release/CrescentServerSetup-1.6.0.sh release/SHA256SUMS.txt you@server:~/
+   ```
+2. On the server, check the file. It must print `./CrescentServerSetup-1.6.0.sh: OK`; anything else means a damaged
+   copy, so copy it again.
+   ```bash
+   cd ~ && sha256sum -c --ignore-missing SHA256SUMS.txt
+   ```
+3. Run the installer and enter the first administrator's email, name and password (8 or more characters), and the web
+   port (default 8080). Add `--port 9000` to choose the port up front. A port below 1024, such as 80, also works.
+   ```bash
+   sudo bash CrescentServerSetup-1.6.0.sh
+   ```
+4. When it finishes it lists the addresses for the other computers (also saved in
    `/opt/crescent-lifestyle/Client addresses.txt`).
-4. Give the server a fixed IP address (DHCP reservation) and stop it from sleeping.
+5. Give the server a fixed IP address (DHCP reservation) and stop it from sleeping:
+   ```bash
+   sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+   ```
+6. Open `http://SERVER-NAME:8080` on another computer and sign in. Enter stock counts under Inventory, add staff to
+   the roster, create accounts under User Management and assign a POS terminal to every Cashier and Receptionist.
 
-Node.js is inside the installer. MariaDB comes from your distribution, so the first install needs an internet
-connection unless MariaDB or MySQL is already there. An existing database server is used as it is, with a new
-`crescent` database. If `ufw` or `firewalld` is active, the web port is opened to private network addresses only.
+The installer unpacks the app to `/opt/crescent-lifestyle`, installs MariaDB if needed (listening on 127.0.0.1 only),
+creates the `crescent` database and a database user with a random password, registers the `crescent-lifestyle`
+service and a daily backup timer, and waits until the app answers.
 
-- Settings and backups are in `/var/lib/crescent-lifestyle`. Logs: `journalctl -u crescent-lifestyle`.
+Unattended install: set `CRESCENT_ADMIN_EMAIL`, `CRESCENT_ADMIN_PASSWORD` (and `CRESCENT_ADMIN_NAME`) in root's
+environment. The installer then asks nothing. Keep the password out of shell history and command lines.
+
+### Check that it works
+```bash
+systemctl is-active crescent-lifestyle             # active
+curl -s http://127.0.0.1:8080/api/health           # {"ok":true}
+ss -ltn | grep ':8080'                             # listening on 0.0.0.0:8080
+sudo crescent-backup                               # "Backup saved to ..."
+```
+
+Then open `http://SERVER-NAME:8080` from a till or reception computer and sign in.
+
+### Running it on a large server
+The installer runs the app as the `crescent-lifestyle` systemd service. It starts at boot and restarts 5 seconds after
+a crash.
+
+```bash
+systemctl status crescent-lifestyle                     # is it running?
+sudo systemctl restart crescent-lifestyle               # restart after a change
+journalctl -u crescent-lifestyle -f                     # follow the log
+systemctl list-timers crescent-lifestyle-backup.timer   # next backup
+```
+
+More cores do not make the app faster. It is one Node.js process with 10 database connections, and writes run one at a
+time by design. Run a single instance, and use the server's capacity to protect the data:
+
+- **Mirrored disks** (RAID 1 or a ZFS mirror) under `/var/lib`: the database and its backups share one disk.
+- **Copy backups off the server** at 02:30 or later, from root's crontab or a systemd timer:
+  `rsync -a /var/lib/crescent-lifestyle/backups/ backup-host:/srv/crescent-backups/`
+- **A UPS** with automatic shutdown (`nut`, or the vendor's tool): a power cut mid-write can damage the database.
+- **A bigger InnoDB buffer pool** (optional, only on a MariaDB that serves Crescent alone). The default is 128 MB.
+  Check the database size, set the pool to about twice that (1G covers most resorts), then restart outside opening
+  hours with `sudo systemctl restart mariadb crescent-lifestyle`.
+  ```bash
+  sudo mariadb -e "SELECT ROUND(SUM(data_length+index_length)/1048576) AS mb FROM information_schema.tables WHERE table_schema='crescent'"
+  ```
+  ```ini
+  # /etc/mysql/mariadb.conf.d/zz-crescent-tuning.cnf  (Debian, Ubuntu)
+  # /etc/my.cnf.d/zz-crescent-tuning.cnf              (Fedora, RHEL, openSUSE, Arch)
+  [mysqld]
+  innodb_buffer_pool_size=1G
+  ```
+
+On a server that also runs other services, pick a free web port with `--port` (`ss -ltn` lists the ports in use; the
+installer refuses a busy one). An existing database server keeps its own settings. The printed client addresses skip
+Docker and libvirt bridge interfaces.
+
+### Linux data, backups and upgrades
+| Path | Holds |
+|---|---|
+| `/opt/crescent-lifestyle` | the app, its Node.js, `uninstall.sh` and `Client addresses.txt`; replaced on upgrade |
+| `/var/lib/crescent-lifestyle/config.json` | web port and database password (readable by root and the `crescent` service account) |
+| `/var/lib/crescent-lifestyle/backups` | daily database backups, newest 30 kept, root only |
+| `/usr/local/sbin/crescent-backup` | the back-up-now command |
+| `/etc/systemd/system/crescent-lifestyle*` | the service, backup service and backup timer |
+
 - A backup is made daily at 02:00 and the newest 30 are kept. `sudo crescent-backup` makes one now.
-  Copy backups to another machine or drive.
-- Restore: `sudo sh -c 'mariadb < /var/lib/crescent-lifestyle/backups/FILE.sql'`
-- To upgrade, run a newer installer. Data is kept. It can also reset an administrator's password.
-- Uninstall with `sudo bash /opt/crescent-lifestyle/uninstall.sh`. The database and backups are kept.
-- Unattended install: set `CRESCENT_ADMIN_EMAIL`, `CRESCENT_ADMIN_PASSWORD` (and `CRESCENT_ADMIN_NAME`)
-  in root's environment.
+  Copy backups to another machine or drive: they are on the same disk as the database.
+- Upgrade: run `sudo crescent-backup`, then the newer installer. Data and the web port are kept. Upgrading to 1.6.0
+  adds a database column, so do not skip the backup.
+- Reset an administrator's password: run the installer again and enter that administrator's email.
+- Restore:
+  ```bash
+  sudo systemctl stop crescent-lifestyle
+  sudo sh -c 'mariadb < /var/lib/crescent-lifestyle/backups/FILE.sql'
+  sudo systemctl start crescent-lifestyle
+  ```
+- Uninstall with `sudo bash /opt/crescent-lifestyle/uninstall.sh`. The database, backups and MariaDB are kept.
+
+### Linux troubleshooting
+The installer stops with a plain error. Fix the cause and run it again: a rerun is safe and keeps all data.
+
+| The installer says | Fix |
+|---|---|
+| only 64-bit x86 computers are supported | Use an x86_64 server; ARM is not supported. |
+| the '…' command is missing | Install it (see Before you start) and run the installer again. |
+| the bundled Node.js does not run here | Upgrade to a distribution with glibc 2.28 or newer. |
+| MariaDB could not be installed (Arch, Manjaro) | Run `sudo pacman -Syu`, then the installer again. |
+| cannot sign in to the database as root | Put the root password in `/root/.my.cnf` and run the installer again. |
+| the database has networking switched off | Remove `skip-networking` from the MariaDB settings, restart MariaDB, run the installer again. |
+| port … is already used by another program | Run the installer again with `--port` and a free port. |
+| a database called 'crescent' already exists and belongs to something else | Move that program's database; the installer will not take it over. |
+| the application did not start | Read `journalctl -u crescent-lifestyle -n 50`. |
+
+If clients cannot connect, check that the firewall allows the port from the LAN, the server's address has not changed
+and the server is awake.
 
 ## Clients
 Open `http://SERVER-NAME:8080` in a browser, or install a shortcut:
 
-- **Windows:** run `CrescentClientSetup-1.5.0.exe`.
-- **Linux:** run `bash CrescentClientSetup-1.5.0.sh` and enter the server when asked (or pass
+- **Windows:** run `CrescentClientSetup-1.6.0.exe`.
+- **Linux:** run `bash CrescentClientSetup-1.6.0.sh` and enter the server when asked (or pass
   `--server 192.168.1.10 --port 8080`). Use `sudo` to install for every user. `--uninstall` removes it.
 
 ## Receipt printer (POS-80C, 80mm)
@@ -61,6 +200,11 @@ Set this up once on each till computer:
 - To upgrade, run a newer server installer. Data is kept. It can also reset an administrator's password.
 - Uninstalling keeps the data folder.
 
+## Training staff
+The [staff training guide](docs/training/README.md) walks a trainer through every part of the app, with screenshots
+and step-by-step instructions for each role, a practice day, sign-off checklists and answers to common problems. Train
+on a separate training server, set up as above on a spare computer, so practice sales never mix with real takings.
+
 ## Good to know
 - Traffic on the network is plain HTTP. Use a trusted, password-protected network (not guest Wi-Fi), and do not
   expose the port to the internet.
@@ -71,6 +215,7 @@ Set this up once on each till computer:
 
 ## Troubleshooting
 On Windows, logs are in `C:\ProgramData\CrescentLifestyle\logs`: `setup.log`, `server.log`, `mysql.log`.
+On Linux, read `journalctl -u crescent-lifestyle`; installer errors and their fixes are under Linux troubleshooting.
 
 ## For developers
 - Build the installers (on Linux): `npm run build:installer`; output goes to `release/`.

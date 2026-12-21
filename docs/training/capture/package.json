@@ -1,0 +1,11 @@
+{
+  "name": "crescent-training-capture",
+  "private": true,
+  "description": "Regenerates the staff training guide's screenshots on a throwaway copy of the app",
+  "scripts": {
+    "capture": "bash capture.sh"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

@@ -1,0 +1,90 @@
+# Regenerating the training guide's screenshots
+
+The screenshots in [`../images`](../images) are made by the scripts in this folder, not by hand. Run them again after
+a release changes the screens, so the [staff training guide](../README.md) matches the app.
+
+`capture.sh` does it all in one go:
+
+1. Starts a **throwaway** MariaDB and app server on private ports (3399 and 8099), in a temporary folder. It never
+   touches an installed Crescent server or its database.
+2. Builds the app from this checkout and creates a training administrator with a random password.
+3. Plays through a working day in a headless browser, with made-up staff, guests and suppliers (every address ends
+   in `.example`), and saves a screenshot at each step.
+4. Compresses the screenshots into `docs/training/images`, then stops both servers and deletes the temporary folder.
+
+A full run takes about three minutes.
+
+## What you need
+
+Linux with:
+
+- Node.js 20 or newer, with the app's dependencies installed (`npm ci` in the repository root).
+- MariaDB's server tools on the PATH: `mariadbd`, `mariadb-install-db`, `mariadb` and `mariadb-admin` (for example
+  the `mariadb` package on Arch or Manjaro, or `mariadb-server` on Debian and Ubuntu). No MariaDB service needs to be
+  running; the script starts its own.
+- `curl` and `setsid` (from util-linux).
+- Python 3 with Pillow, to compress the images. Without it the screenshots are copied uncompressed, about four times
+  larger.
+
+Once, in this folder:
+
+```bash
+npm install
+```
+
+```bash
+npx playwright-core install chromium
+```
+
+The second command downloads the headless browser. Skip it if Playwright's Chromium is already in
+`~/.cache/ms-playwright`, or point `CAPTURE_CHROME` at a Chromium or Chrome binary.
+
+## Run it
+
+From the repository root:
+
+```bash
+docs/training/capture/capture.sh
+```
+
+To write the screenshots somewhere else, for example to compare them with the current ones first:
+
+```bash
+docs/training/capture/capture.sh /tmp/new-screenshots
+```
+
+If port 3399 or 8099 is taken, set `CAPTURE_DB_PORT` or `CAPTURE_APP_PORT`.
+
+The script lists any image in the output folder that the run did not make. That is usually one the guide no longer
+uses, so delete it once you have checked.
+
+## The steps
+
+Each step signs in as the role that does the work, the way a trainee would. They run in this order, each building on
+the data the previous ones left:
+
+| Script | Signs in as | Screenshots |
+|---|---|---|
+| `01-seed.cjs` | (API) | None: creates the staff accounts, roster and stock counts |
+| `02-admin.cjs` | Admin | Sign-in, forgot password, settings, users, terminals, password reset |
+| `03-front-office.cjs` | General Manager, Receptionist | Roster, top bar, change password, my activity, bookings |
+| `04-point-of-sale.cjs` | Cashier, Receptionist | Opening a till, sales in USD and BWP, receipt, invoice, room charge, stay payment |
+| `05-entrance-gate.cjs` | Cashier (gate) | Entrance tickets for a walk-in and a drive-in, with the receipt |
+| `06-kitchen-and-stock.cjs` | Chef/Kitchen | Kitchen board, low stock alerts, inventory, purchase order, goods receiving |
+| `07-sales-corrections.cjs` | General Manager | A return and a void |
+| `08-close-and-finance.cjs` | Receptionist, Finance, Cashier | Guest folio, quotation, invoice settlement, closing a till, Z-report |
+| `09-manager-views.cjs` | General Manager | Dashboard, transactions, Z-reports, analytics, reports, audit logs |
+
+`lib.cjs` holds the shared helpers: signing in and out, opening a page from the menu, taking a screenshot, and
+`mark()`, which draws the red outline around the button the guide tells the trainee to press.
+
+## When a step fails
+
+The step prints which action timed out, for example a button it could not find. That usually means a screen
+changed: a label was renamed or a field moved. Fix the selector in that step, update the guide's text to match the
+new screen, and run `capture.sh` again from the start; the steps depend on each other, so they always run together on
+a fresh database.
+
+If you change what a step does, for example a different guest or amount, check the guide: its text quotes some of
+the sample values, such as the $32.50 café sale, the P231.20 Pula sale, the $13 entrance tickets and the $2.50
+cash shortage.
