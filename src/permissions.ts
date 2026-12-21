@@ -28,6 +28,7 @@ export const PAGES: PageAccess[] = [
   { id: 'analytics', label: 'Analytics', group: 'Finance', roles: ['Admin', 'General Manager', 'Finance'] },
   { id: 'reports', label: 'Reports', group: 'Finance', roles: ['Admin', 'General Manager', 'Finance'] },
   { id: 'auditlogs', label: 'Audit Logs', group: 'Admin', roles: ['Admin', 'General Manager'] },
+  { id: 'training', label: 'Training Guide', group: 'Admin', roles: ALL_ROLES },
   { id: 'users', label: 'User Management', group: 'Admin', roles: ['Admin'] },
   { id: 'settings', label: 'Settings', group: 'Admin', roles: ['Admin'] },
 ];

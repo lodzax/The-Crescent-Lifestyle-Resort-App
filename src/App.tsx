@@ -62,6 +62,7 @@ import { bookingAfterInvoice, coveredByFolio, folioOf, paidEarlier, roomPaid, ro
 import { cents } from './saleMoney';
 import GuestLedger from './components/GuestLedger';
 import AuditLogs from './components/AuditLogs';
+import TrainingGuide from './components/TrainingGuide';
 import UserManagement from './components/UserManagement';
 import Login from './components/Login';
 import ChangePasswordModal from './components/ChangePasswordModal';
@@ -83,7 +84,7 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
@@ -1211,6 +1212,8 @@ export default function App() {
                 {activeTab === 'settings' && (
                   <CompanySettingsPage company={company} onSave={handleSaveCompany} />
                 )}
+
+                {activeTab === 'training' && <TrainingGuide />}
 
                 {activeTab === 'auditlogs' && (
                   <AuditLogs 

@@ -86,6 +86,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 | Analytics | ✓ | ✓ | | | | | | ✓ |
 | Reports | ✓ | ✓ | | | | | | ✓ |
 | Audit Logs | ✓ | ✓ | | | | | | |
+| Training Guide | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | User Management | ✓ | | | | | | | |
 | Settings | ✓ | | | | | | | |
 

@@ -413,7 +413,7 @@ export function createApp(pool: Pool, staticDir: string) {
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
-    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'no-referrer' });
     next();
   });
   app.use('/api', express.json({ limit: '5mb' }), (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
