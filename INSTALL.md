@@ -8,7 +8,7 @@
 - **Clients:** any computer or tablet on the same network with a current web browser.
 
 ## Windows server
-1. Run `CrescentServerSetup-1.6.0.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
+1. Run `CrescentServerSetup-1.6.1.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
    may warn: choose **More info > Run anyway**.
 2. Enter the first administrator's name, email and password, and the web port (default 8080).
 3. When it finishes, open **Client addresses** to see what the other computers should type.
@@ -20,7 +20,7 @@ Enter stock counts under Inventory, add staff to the roster and create accounts 
 staff with the [staff training guide](docs/training/README.md).
 
 ## Linux server
-One self-contained installer, `CrescentServerSetup-1.6.0.sh` (about 30 MB), sets up the app, its MariaDB database, a
+One self-contained installer, `CrescentServerSetup-1.6.1.sh` (about 35 MB), sets up the app, its MariaDB database, a
 systemd service and a daily backup. Node.js 22 is inside it, so the server needs no Node.js, web server or containers.
 
 ### Before you start
@@ -63,9 +63,9 @@ If a command is missing, install it: `sudo apt-get install -y xz-utils iproute2`
 ### Install
 1. Copy the installer and its checksum file to the server:
    ```bash
-   scp release/CrescentServerSetup-1.6.0.sh release/SHA256SUMS.txt you@server:~/
+   scp release/CrescentServerSetup-1.6.1.sh release/SHA256SUMS.txt you@server:~/
    ```
-2. On the server, check the file. It must print `./CrescentServerSetup-1.6.0.sh: OK`; anything else means a damaged
+2. On the server, check the file. It must print `./CrescentServerSetup-1.6.1.sh: OK`; anything else means a damaged
    copy, so copy it again.
    ```bash
    cd ~ && sha256sum -c --ignore-missing SHA256SUMS.txt
@@ -73,7 +73,7 @@ If a command is missing, install it: `sudo apt-get install -y xz-utils iproute2`
 3. Run the installer and enter the first administrator's email, name and password (8 or more characters), and the web
    port (default 8080). Add `--port 9000` to choose the port up front. A port below 1024, such as 80, also works.
    ```bash
-   sudo bash CrescentServerSetup-1.6.0.sh
+   sudo bash CrescentServerSetup-1.6.1.sh
    ```
 4. When it finishes it lists the addresses for the other computers (also saved in
    `/opt/crescent-lifestyle/Client addresses.txt`).
@@ -179,8 +179,8 @@ and the server is awake.
 ## Clients
 Open `http://SERVER-NAME:8080` in a browser, or install a shortcut:
 
-- **Windows:** run `CrescentClientSetup-1.6.0.exe`.
-- **Linux:** run `bash CrescentClientSetup-1.6.0.sh` and enter the server when asked (or pass
+- **Windows:** run `CrescentClientSetup-1.6.1.exe`.
+- **Linux:** run `bash CrescentClientSetup-1.6.1.sh` and enter the server when asked (or pass
   `--server 192.168.1.10 --port 8080`). Use `sudo` to install for every user. `--uninstall` removes it.
 
 ## Receipt printer (POS-80C, 80mm)
