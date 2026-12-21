@@ -38,6 +38,7 @@ export function posInvoice(order: POSOrder, vatRate: number) {
     status: order.guestBookingId ? 'Charged to room - unpaid' : 'Paid in full',
     customer: order.customerName || 'Walk-In Customer',
     tableOrRoom: order.tableOrRoom,
+    vehicleReg: order.vehicleReg,
     currency,
     lines: order.items.map(item => {
       const amount = lineAmount(item.posItem.priceUSD, item.quantity, rate);
@@ -94,6 +95,7 @@ export function buildPosInvoicePdf(order: POSOrder, vatRate: number, company: Co
   y += 5;
   block(invoice.customer, 180, 10);
   if (invoice.tableOrRoom) block(`Table / room: ${invoice.tableOrRoom}`, 180);
+  if (invoice.vehicleReg) block(`Vehicle reg: ${invoice.vehicleReg}`, 180);
   y += 4;
 
   const header = () => {

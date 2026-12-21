@@ -102,6 +102,8 @@ export interface POSReturn {
   refundSessionId?: string; // POS session whose drawer gave the money back
 }
 
+export type Arrival = 'Walk-in' | 'Drive-in';
+
 export interface POSOrder {
   customerName?: string;
   currency?: CurrencyType; // currency the customer was served in; totalPriceUSD stays the book value
@@ -113,6 +115,8 @@ export interface POSOrder {
   soldBy?: string; // signed-in user who rang up the sale, set by the server
   terminal?: string; // POS terminal it was rung on
   sessionId?: string; // POS session it belongs to
+  arrival?: Arrival; // Entrance Gate only: how the visitors came in
+  vehicleReg?: string; // Entrance Gate drive-in only: the vehicle's registration number
   voided?: { at: string; by: string; reason: string; refundSessionId?: string };
   returns?: POSReturn[];
   id: string;

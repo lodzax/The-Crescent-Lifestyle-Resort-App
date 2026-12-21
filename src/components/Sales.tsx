@@ -44,7 +44,7 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
   const list = period.filter(o =>
     (filters.terminal === 'All' || terminalOf(o) === filters.terminal) &&
     (state === 'All' || saleState(o) === state) &&
-    (!filters.q || [o.orderNumber, o.customerName, o.tableOrRoom, o.soldBy, ...o.items.map(i => i.posItem.name)].some(v => (v || '').toLowerCase().includes(filters.q))))
+    (!filters.q || [o.orderNumber, o.customerName, o.tableOrRoom, o.vehicleReg, o.vehicleReg?.replace(/ /g, ''), o.soldBy, ...o.items.map(i => i.posItem.name)].some(v => (v || '').toLowerCase().includes(filters.q))))
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   // Exports hold every sale that matches the filters, not just the page on screen
   const exportSales = (download: typeof downloadReportPdf) => {
@@ -109,7 +109,7 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200/70 shadow-sm p-4 space-y-3">
-        <SalesFilters filters={filters} placeholder="Search receipt, customer, item or cashier">
+        <SalesFilters filters={filters} placeholder="Search receipt, customer, vehicle reg, item or cashier">
           <select value={state} onChange={e => setState(e.target.value as 'All' | SaleState)} aria-label="Sale status" className={filterInput}>
             <option value="All">All statuses</option>
             {Object.keys(STATE_STYLE).map(s => <option key={s} value={s}>{s}</option>)}
@@ -174,7 +174,7 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
                       <span className="font-bold text-slate-900">{order.orderNumber}</span>
                       <span className="text-slate-500">{when(order.timestamp)}</span>
                       <span className="font-semibold">{terminalOf(order)}</span>
-                      <span className="flex-1 text-slate-500">{order.customerName || order.tableOrRoom}</span>
+                      <span className="flex-1 text-slate-500">{[order.customerName || order.tableOrRoom, order.vehicleReg].filter(Boolean).join(' · ')}</span>
                       <span className={`px-2 py-0.5 rounded-lg border font-bold ${STATE_STYLE[status]}`}>{status}</span>
                       <span className={`font-bold ${order.voided ? 'line-through text-slate-400' : ''}`}>{money(order.voided ? amounts.gross : amounts.net)}</span>
                     </button>
@@ -216,6 +216,7 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
                       <p className="text-slate-500">
                         Sold by {order.soldBy || 'not recorded'}
                         {order.paymentMethod && ` · ${order.paymentMethod}`}
+                        {order.arrival && ` · ${order.arrival}${order.vehicleReg ? `, vehicle ${order.vehicleReg}` : ''}`}
                         {order.guestBookingId && ' · Charged to room'}
                         {amounts.currency !== 'USD' && ` · ${amounts.currency} at ${saleOf(order).rate} per USD`}
                       </p>

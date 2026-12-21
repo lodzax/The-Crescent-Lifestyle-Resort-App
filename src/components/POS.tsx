@@ -25,16 +25,18 @@ import {
   Pencil,
   Waves,
   Flame,
-  Palmtree
+  Palmtree,
+  Car,
+  Footprints
 } from 'lucide-react';
 import ViewToggle, { useViewMode } from './ViewToggle';
-import { POSItem, POSOrder, CurrencyType, GuestBooking, OperationalRole, StaffSchedule, InventoryItem } from '../types';
+import { POSItem, POSOrder, CurrencyType, GuestBooking, OperationalRole, StaffSchedule, InventoryItem, Arrival } from '../types';
 import { uid } from '../utils';
 import CompanyDetails from './CompanyDetails';
 import { LOGO_BW } from '../logo';
 import { PosSession } from '../types';
 import { SessionBar, SessionOpenForm } from './PosSessionPanel';
-import { terminalOf } from '../sales';
+import { ARRIVALS, VEHICLE_REG_MAX, normalVehicleReg, terminalOf, vehicleRegProblem } from '../sales';
 import { ZReportModal } from './ZReportView';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
@@ -167,6 +169,10 @@ export default function POS({ company,
   // Entrance terminal state
   const [entranceCounts, setEntranceCounts] = useState<Record<string, number>>({});
   const [entrancePayment, setEntrancePayment] = useState<'Cash' | 'Card' | 'Mobile Pay'>('Cash');
+  // Visitors walk in or drive in; a drive-in needs the vehicle's registration number
+  const [arrival, setArrival] = useState<Arrival>('Walk-in');
+  const [vehicleReg, setVehicleReg] = useState('');
+  const resetArrival = () => { setArrival('Walk-in'); setVehicleReg(''); };
   const entranceTickets: EntranceTicket[] = posItems
     .filter(i => i.department === 'Entrance')
     .map(item => ({
@@ -187,6 +193,8 @@ export default function POS({ company,
     const takesCash = entrancePayment === 'Cash' && entranceTotal > 0;
     const due = ticketTotal(entranceTickets.map(t => ({ posItem: t.item, quantity: countOf(t.key) })), till.rate);
     if (takesCash && isShort(due)) { setOrderError('The amount tendered is less than the total.'); return; }
+    const regProblem = arrival === 'Drive-in' ? vehicleRegProblem(vehicleReg) : '';
+    if (regProblem) { setOrderError(regProblem); return; }
     const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
     const items = entranceTickets
       .filter(t => countOf(t.key) > 0)
@@ -199,6 +207,8 @@ export default function POS({ company,
       status: 'Completed',
       tableOrRoom: 'Entrance Gate',
       customerName: customerName.trim() || undefined,
+      arrival,
+      vehicleReg: arrival === 'Drive-in' ? normalVehicleReg(vehicleReg) : undefined,
       ...paymentFields(due, entranceTotal > 0 ? entrancePayment : undefined),
       totalPriceUSD: entranceTotal,
       vatRate: effectiveVatRate(company),
@@ -214,6 +224,7 @@ export default function POS({ company,
     setLastOrderPrinted(newOrder);
     setAccommodationsPaidThisCheckout([]);
     resetTill();
+    resetArrival();
     setShowPOSReceipt(true);
     setEntranceCounts({});
   };
@@ -419,7 +430,7 @@ export default function POS({ company,
     setCart(cart.map(c => c.posItem.id === itemId ? { ...c, notes } : c));
   };
 
-  const clearCart = () => { setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); resetTill(); };
+  const clearCart = () => { setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); resetTill(); resetArrival(); };
 
   // The terminal on screen was taken off this user: drop its ticket and move to one they still have
   useEffect(() => {
@@ -815,7 +826,7 @@ export default function POS({ company,
                 <h3 className="text-xs font-bold text-slate-900">Entrance Ticket</h3>
               </div>
               {entranceVisitors > 0 && (
-                <button onClick={() => setEntranceCounts({})} className="text-xs text-red-650 hover:text-red-700 font-bold flex items-center gap-0.5 cursor-pointer">
+                <button onClick={() => { setEntranceCounts({}); resetArrival(); setOrderError(''); }} className="text-xs text-red-650 hover:text-red-700 font-bold flex items-center gap-0.5 cursor-pointer">
                   <Trash2 className="h-3 w-3" /> Clear
                 </button>
               )}
@@ -857,6 +868,48 @@ export default function POS({ company,
                 </select>
               </div>
             </div>
+
+            <div className="space-y-1">
+              <span id="entranceArrival" className="text-[11px] font-bold text-slate-505 block">Arrival</span>
+              <div role="radiogroup" aria-labelledby="entranceArrival" className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-100 border border-slate-205">
+                {ARRIVALS.map(a => {
+                  const Icon = a === 'Drive-in' ? Car : Footprints;
+                  return (
+                    <button
+                      key={a}
+                      type="button"
+                      role="radio"
+                      aria-checked={arrival === a}
+                      onClick={() => { setArrival(a); setOrderError(''); }}
+                      className={`py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                        arrival === a ? 'bg-white text-orange-700 shadow-xs border border-orange-200' : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" /> {a}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {arrival === 'Drive-in' && (
+              <div className="space-y-1">
+                <label htmlFor="vehicleReg" className="text-[11px] font-bold text-slate-505 block">Vehicle Reg Number</label>
+                <input
+                  id="vehicleReg"
+                  type="text"
+                  required
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={VEHICLE_REG_MAX}
+                  value={vehicleReg}
+                  onChange={e => { setVehicleReg(e.target.value.toUpperCase()); setOrderError(''); }}
+                  placeholder="e.g. B 123 ABC"
+                  className="w-full text-xs font-bold tracking-wider p-1.5 rounded-lg border border-slate-205 bg-white focus:outline-none focus:border-orange-400"
+                />
+              </div>
+            )}
 
             <div className="space-y-1">
               <label htmlFor="entranceCustomer" className="text-[11px] font-bold text-slate-505 block">Customer / Group Name (optional)</label>
@@ -1614,6 +1667,7 @@ export default function POS({ company,
                   <strong className="block">Bill to</strong>
                   <span className="text-xs block">{printedInvoice.customer}</span>
                   {printedInvoice.tableOrRoom && <span className="block">Table / room: {printedInvoice.tableOrRoom}</span>}
+                  {printedInvoice.vehicleReg && <span className="block">Vehicle reg: {printedInvoice.vehicleReg}</span>}
                 </div>
 
                 <table className="w-full border-collapse">

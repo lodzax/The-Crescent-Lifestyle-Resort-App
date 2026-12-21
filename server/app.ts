@@ -13,7 +13,7 @@ import { DEFAULT_COMPANY } from '../src/company';
 import { INITIAL_POS_ITEMS, currencyRates, isStockTracked } from '../src/data';
 import { billedIn } from '../src/invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from '../src/vat';
-import { TERMINALS, isStayPayment, returnValue, returnableQuantity, saleAmounts, terminalForDepartment, terminalOf } from '../src/sales';
+import { ARRIVALS, TERMINALS, isStayPayment, normalVehicleReg, returnValue, returnableQuantity, saleAmounts, terminalForDepartment, terminalOf, vehicleRegProblem } from '../src/sales';
 
 interface SessionUser { id: string; name: string; email: string; role: OperationalRole; posTerminals: string[]; tokenHash: string }
 type Req = Request & { user: SessionUser };
@@ -170,6 +170,19 @@ async function checkSaleSession(c: PoolConnection, order: POSOrder) {
   if (!order.guestBookingId && order.totalPriceUSD > 0 && !['Cash', 'Card', 'Mobile Pay'].includes(order.paymentMethod || '')) {
     throw new HttpError(400, 'Choose how the sale was paid.');
   }
+}
+
+// Entrance Gate sales say whether the visitors walked or drove in, and a drive-in carries its vehicle's
+// registration number. Other terminals never record either. A sale without an arrival is still accepted,
+// so a till that was open before an upgrade can keep selling.
+function withArrival(order: POSOrder): POSOrder {
+  if (order.department !== 'Entrance' || order.arrival === undefined) return { ...order, arrival: undefined, vehicleReg: undefined };
+  if (!ARRIVALS.includes(order.arrival)) throw new HttpError(400, 'Choose whether the visitors walked in or drove in.');
+  if (order.arrival === 'Walk-in') return { ...order, vehicleReg: undefined };
+  const reg = typeof order.vehicleReg === 'string' ? order.vehicleReg : '';
+  const problem = vehicleRegProblem(reg);
+  if (problem) throw new HttpError(400, problem);
+  return { ...order, vehicleReg: normalVehicleReg(reg) };
 }
 
 // Cash handed back has to come out of an open drawer, so that it shows on a Z-report
@@ -346,7 +359,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     if (collection === 'orders') {
       await checkSaleSession(c, doc);
       requireTerminal(user, doc.terminal);
-      doc = { ...doc, voided: undefined, returns: undefined, soldBy: user.name };
+      doc = { ...withArrival(doc), voided: undefined, returns: undefined, soldBy: user.name };
     }
     if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
     if (collection === 'inventory' && !(Number(doc.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');

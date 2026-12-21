@@ -25,7 +25,7 @@ export default function Transactions({ orders }: { orders: POSOrder[] }) {
     filters.inPeriod(t.timestamp) &&
     (filters.terminal === 'All' || t.terminal === filters.terminal) &&
     (type === 'All' || t.type === type) &&
-    (!filters.q || [t.order.orderNumber, t.order.customerName, t.by, t.reason, ...t.order.items.map(i => i.posItem.name)].some(v => (v || '').toLowerCase().includes(filters.q))));
+    (!filters.q || [t.order.orderNumber, t.order.customerName, t.order.vehicleReg, t.order.vehicleReg?.replace(/ /g, ''), t.by, t.reason, ...t.order.items.map(i => i.posItem.name)].some(v => (v || '').toLowerCase().includes(filters.q))));
   const pg = usePagination(list, `${filters.key}|${type}`, 'crescent_page_transactions');
   const net = list.reduce((s, t) => s + t.amountUSD, 0);
 
@@ -43,7 +43,7 @@ export default function Transactions({ orders }: { orders: POSOrder[] }) {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200/70 shadow-sm p-4 space-y-3">
-        <SalesFilters filters={filters} placeholder="Search receipt, customer, item, user or reason">
+        <SalesFilters filters={filters} placeholder="Search receipt, customer, vehicle reg, item, user or reason">
           <select value={type} onChange={e => setType(e.target.value as 'All' | TransactionType)} aria-label="Transaction type" className={filterInput}>
             <option value="All">All types</option>
             {TYPES.map(t => <option key={t} value={t}>{t}</option>)}

@@ -1,4 +1,4 @@
-import { POSOrder } from './types';
+import { Arrival, POSOrder } from './types';
 import { cents, lineAmount, saleOf, ticketTotal } from './saleMoney';
 
 // Voids and returns for POS sales, shared by the screens and the server.
@@ -15,6 +15,22 @@ const TERMINAL_OF: Record<string, string> = {
 export const terminalForDepartment = (department: string) => TERMINAL_OF[department] || department;
 
 export const isStayPayment = (item: { posItem: { id: string } }) => item.posItem.id.startsWith('ACC-');
+
+// Entrance Gate visitors walk in or drive in; a drive-in sale records the vehicle's registration number
+export const ARRIVALS: Arrival[] = ['Walk-in', 'Drive-in'];
+export const VEHICLE_REG_MAX = 20;
+
+// Upper case with single spaces, so "b 123  abc" and "B 123 ABC" are the same vehicle
+export const normalVehicleReg = (text: string) => text.trim().replace(/\s+/g, ' ').toUpperCase();
+
+export function vehicleRegProblem(text: string): string {
+  const reg = normalVehicleReg(text);
+  if (!reg) return 'Enter the vehicle registration number.';
+  if (reg.length > VEHICLE_REG_MAX || !/^[A-Z0-9][A-Z0-9 -]*$/.test(reg)) {
+    return `A vehicle registration number has only letters, digits, spaces and hyphens, up to ${VEHICLE_REG_MAX} characters.`;
+  }
+  return '';
+}
 
 export const terminalOf = (order: POSOrder) =>
   order.terminal ? order.terminal

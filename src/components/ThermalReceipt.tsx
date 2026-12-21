@@ -49,6 +49,8 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
         {order.tableOrRoom !== terminal && detail('Table / room', order.tableOrRoom)}
         {detail('Served by', servedBy)}
         {detail('Customer', order.customerName)}
+        {detail('Arrival', order.arrival)}
+        {detail('Vehicle reg', order.vehicleReg)}
         <div className="rule" />
 
         {order.items.map((item, i) => (
