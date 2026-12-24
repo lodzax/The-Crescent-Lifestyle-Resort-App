@@ -1,3 +1,4 @@
+import ClientComputers from './ClientComputers';
 import React, { useState } from 'react';
 import { Activity, Plus, Search, Trash2, UserCheck, UserX, Users, ShieldCheck, X, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { AppUser, AuditLog, OperationalRole, PasswordResetRequest } from '../types';
@@ -406,6 +407,8 @@ export default function UserManagement({ users, currentRole, currentUserId, audi
           </form>
         </div>
       )}
+
+      {currentRole === 'Admin' && <ClientComputers />}
     </div>
   );
 }

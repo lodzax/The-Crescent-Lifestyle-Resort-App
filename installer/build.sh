@@ -44,12 +44,20 @@ mv "$TMP/$M"/* "$STAGE/mysql/"
 rm -rf "$TMP"
 cp "$CACHE/vc_redist.x64.exe" "$STAGE/redist/"
 
+echo "== Building the client (offline agent and Node.js)"
+CSTAGE=installer/stage-client
+rm -rf "$CSTAGE"; mkdir -p "$CSTAGE"
+npx esbuild client/agent.ts --bundle --platform=node --target=node22 --legal-comments=eof \
+  --define:process.env.CRESCENT_CLIENT_VERSION="\"$VERSION\"" --outfile="$CSTAGE/agent.cjs"
+unzip -q -j "$CACHE/node-v$NODE_VERSION-win-x64.zip" "node-v$NODE_VERSION-win-x64/node.exe" "node-v$NODE_VERSION-win-x64/LICENSE" -d "$CSTAGE"
+mv "$CSTAGE/node.exe" "$CSTAGE/crescent-client.exe" # its own name, so removing the client stops only this program
+
 echo "== Compiling the installers"
 rm -rf "$CACHE/nsis" && 7z x -y -o"$CACHE/nsis" "$CACHE/nsis-3.0.4.1.7z" >/dev/null
 chmod +x "$CACHE/nsis/linux/makensis"
 export NSISDIR="$PWD/$CACHE/nsis"
 "$NSISDIR/linux/makensis" -V2 -DVERSION="$VERSION" -DSTAGE="$PWD/$STAGE" -DOUTFILE="$PWD/$OUT/CrescentServerSetup-$VERSION.exe" installer/server.nsi
-"$NSISDIR/linux/makensis" -V2 -DVERSION="$VERSION" -DOUTFILE="$PWD/$OUT/CrescentClientSetup-$VERSION.exe" installer/client.nsi
+"$NSISDIR/linux/makensis" -V2 -DVERSION="$VERSION" -DSTAGE="$PWD/$CSTAGE" -DOUTFILE="$PWD/$OUT/CrescentClientSetup-$VERSION.exe" installer/client.nsi
 VERSION="$VERSION" bash installer/build-linux-client.sh
 SKIP_BUILD=1 VERSION="$VERSION" bash installer/build-linux-server.sh
 # Only this version's installers, so the file can be attached to the release as it is

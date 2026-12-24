@@ -334,6 +334,61 @@ async function checkInventoryDelete(c: PoolConnection, user: SessionUser, id: st
   }
 }
 
+// ---- Sales made on a client computer while the server could not be reached ----
+// A customer has already paid, so the sale is always recorded. Whatever does not match the server's own rules
+// is written on the sale for a manager to check, instead of refusing it.
+interface OfflineEntry { batchId: string; kind: 'changes' | 'closeSession'; ops?: Op[]; sessionId?: string; body?: any }
+interface OfflineResult { batchId: string; status: 'applied' | 'flagged' | 'rejected'; notes: string[] }
+
+async function applyOfflineOp(c: PoolConnection, user: SessionUser & { status?: string }, deviceName: string, op: Op, notes: string[]) {
+  if (typeof op?.id !== 'string' || !op.id || op.id.length > 64) throw new HttpError(400, 'Invalid change');
+  if (op.collection === 'orders' && op.type === 'insert') {
+    const doc = op.data;
+    if (!doc || doc.id !== op.id || typeof doc.orderNumber !== 'string' || !Array.isArray(doc.items) || !Number.isFinite(doc.totalPriceUSD) || typeof doc.department !== 'string') {
+      throw new HttpError(400, 'This sale is not complete.');
+    }
+    const found: string[] = [];
+    const session = doc.sessionId ? await readRecord<PosSession>(c, 'posSessions', doc.sessionId) : null;
+    if (!session) found.push('Its POS session is not on the server.');
+    else if (session.status !== 'Open') found.push(`Its ${session.terminal} session was already closed when the sale arrived, so the sale is not in that session's Z-report.`);
+    else if (session.terminal !== doc.terminal) found.push('Its terminal does not match its session.');
+    if (user.status && user.status !== 'Active') found.push(`${user.name}'s account was suspended when the sale arrived.`);
+    else if (!canAccess(user.role, 'pos') || !canUseTerminal(user, doc.terminal)) found.push(`${user.name} is not assigned to the ${doc.terminal} terminal.`);
+    let next: POSOrder = doc;
+    try { next = withArrival(doc); } catch (e) {
+      found.push(`Arrival details were not valid and were dropped (${(e as Error).message})`);
+      next = { ...doc, arrival: undefined, vehicleReg: undefined };
+    }
+    notes.push(...found);
+    try {
+      await insertRecord(c, 'orders', {
+        ...next, voided: undefined, returns: undefined, soldBy: user.name,
+        recordedOffline: true, syncedAt: new Date().toISOString(), deviceName, offlineNotes: found.length ? found : undefined,
+      } as { id: string });
+    } catch (e: any) {
+      if (e.code !== 'ER_DUP_ENTRY') throw e;
+      notes.push(`Sale ${doc.orderNumber} was already on the server.`);
+    }
+    return;
+  }
+  if (op.collection === 'inventory' && op.type === 'update') {
+    const before = op.before, data = op.data;
+    const stockOnly = before && data && Object.keys({ ...before, ...data }).every(k => k === 'stock' || k === 'lastUpdated' || JSON.stringify(before[k]) === JSON.stringify(data[k]));
+    if (!stockOnly || !Number.isFinite(before.stock) || !Number.isFinite(data.stock) || data.stock > before.stock) throw new HttpError(403, 'Only stock sold can be sent from a client computer that was offline.');
+    const current = await readRecord<any>(c, 'inventory', op.id);
+    if (!current) { notes.push(`Stock item ${op.id} no longer exists, so its stock was not changed.`); return; }
+    let stock = Math.round((current.stock + (data.stock - before.stock)) * 10) / 10;
+    if (stock < 0) { notes.push(`"${current.name}" ran out before this sale arrived (short by ${-stock} ${current.unit}); stock was set to 0. Count it.`); stock = 0; }
+    await saveRecord(c, 'inventory', { ...current, stock, lastUpdated: new Date().toISOString() });
+    return;
+  }
+  if ((op.collection === 'audits' || op.collection === 'notifications') && op.type === 'insert') {
+    await applyOp(c, user, op, true);
+    return;
+  }
+  throw new HttpError(403, 'That change needs a connection to the server.');
+}
+
 // Applies one browser change inside the batch transaction, enforcing the rules the UI also follows
 async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: boolean): Promise<void> {
   const { type, collection, id } = op;
@@ -694,6 +749,81 @@ export function createApp(pool: Pool, staticDir: string) {
       return out;
     });
     return { versions };
+  }));
+
+  // ---- Client computers (they keep selling when the server cannot be reached, then send the sales here) ----
+  app.post('/api/devices', auth, route(async req => {
+    const name = String(req.body?.name || '').trim().slice(0, 120);
+    if (!name) throw new HttpError(400, 'A computer name is needed.');
+    const id = newId('DV');
+    const secret = crypto.randomBytes(32).toString('hex');
+    await write(pool, async c => {
+      await c.query('INSERT INTO devices (id, name, secret_hash, enrolled_by, enrolled_at) VALUES (?, ?, ?, ?, ?)', [id, name, sha256(secret), req.user.name, new Date().toLocaleString()]);
+      await audit(c, req.user, 'Enrol Client Computer', `${name} can now send sales recorded offline (signed in as ${req.user.name})`);
+    });
+    return { id, secret };
+  }));
+
+  app.get('/api/devices', auth, adminOnly, route(async () => {
+    const [rows] = await pool.query<RowDataPacket[]>('SELECT id, name, enrolled_by AS enrolledBy, enrolled_at AS enrolledAt, last_seen AS lastSeen FROM devices ORDER BY enrolled_at DESC');
+    return { devices: rows };
+  }));
+
+  app.delete('/api/devices/:id', auth, adminOnly, route(async req => {
+    await write(pool, async c => {
+      const [rows] = await c.query<RowDataPacket[]>('SELECT name FROM devices WHERE id = ?', [req.params.id]);
+      if (!rows[0]) throw new HttpError(404, 'That computer is not enrolled.');
+      await c.query('DELETE FROM devices WHERE id = ?', [req.params.id]);
+      await audit(c, req.user, 'Remove Client Computer', `${rows[0].name} can no longer send offline sales`);
+    });
+  }));
+
+  // The client computer proves who it is with its own secret, and says which signed-in person made each change
+  app.post('/api/offline/sync', route(async req => {
+    const deviceId = String(req.get('x-device-id') || ''), secret = String(req.get('x-device-secret') || '');
+    const [devs] = await pool.query<RowDataPacket[]>('SELECT name, secret_hash FROM devices WHERE id = ?', [deviceId]);
+    const given = Buffer.from(sha256(secret));
+    if (!devs[0] || !crypto.timingSafeEqual(given, Buffer.from(devs[0].secret_hash))) throw new HttpError(401, 'This computer is not enrolled. Sign in once while connected.');
+    const deviceName: string = devs[0].name;
+    const { userId, entries } = req.body || {};
+    if (typeof userId !== 'string' || !Array.isArray(entries) || entries.length > 200) throw new HttpError(400, 'Invalid request');
+    const [urows] = await pool.query<RowDataPacket[]>('SELECT * FROM users WHERE id = ?', [userId]);
+    if (!urows[0]) throw new HttpError(400, 'That person no longer exists.');
+    const user: SessionUser & { status: string } = {
+      id: urows[0].id, name: urows[0].name, email: urows[0].email, role: urows[0].role, status: urows[0].status,
+      posTerminals: terminalList(urows[0].pos_terminals), tokenHash: '',
+    };
+    await pool.query('UPDATE devices SET last_seen = ? WHERE id = ?', [new Date().toLocaleString(), deviceId]);
+
+    const results: OfflineResult[] = [];
+    for (const entry of entries as OfflineEntry[]) {
+      const notes: string[] = [];
+      try {
+        if (typeof entry?.batchId !== 'string' || entry.batchId.length > 64) throw new HttpError(400, 'Invalid request');
+        await write(pool, async c => {
+          const [seen] = await c.query<RowDataPacket[]>('SELECT 1 FROM applied_batches WHERE batch_id = ?', [entry.batchId]);
+          if (seen.length) return;
+          if (entry.kind === 'changes' && Array.isArray(entry.ops) && entry.ops.length <= 500) {
+            for (const op of entry.ops) await applyOfflineOp(c, user, deviceName, op, notes);
+            const sales = entry.ops.filter(o => o.collection === 'orders' && o.type === 'insert').length;
+            if (sales) await audit(c, user, 'Offline Sales Synced', `${sales} sale(s) recorded offline on ${deviceName} reached the server${notes.length ? `; ${notes.length} to check: ${notes.join(' ')}` : ''}`, 'Sales');
+          } else if (entry.kind === 'closeSession' && typeof entry.sessionId === 'string') {
+            try { await closePosSession(c, user, entry.sessionId, entry.body); } catch (e) {
+              if (!(e instanceof HttpError)) throw e;
+              notes.push(`The till was closed offline on ${deviceName} but the server could not close it: ${e.message}`);
+              await audit(c, user, 'Offline Close Not Applied', notes[notes.length - 1], 'Sales');
+            }
+          } else throw new HttpError(400, 'Invalid request');
+          await c.query('DELETE FROM applied_batches WHERE applied_at < ?', [Date.now() - 86_400_000]);
+          await c.query('INSERT INTO applied_batches (batch_id, applied_at) VALUES (?, ?)', [entry.batchId, Date.now()]);
+        });
+        results.push({ batchId: entry.batchId, status: notes.length ? 'flagged' : 'applied', notes });
+      } catch (e) {
+        if (!(e instanceof HttpError)) throw e;
+        results.push({ batchId: String(entry?.batchId), status: 'rejected', notes: [e.message] });
+      }
+    }
+    return { results };
   }));
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));

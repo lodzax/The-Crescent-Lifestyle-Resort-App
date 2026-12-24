@@ -5,6 +5,20 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+// The client agent (the Crescent client installed on this computer) says in every answer whether the server is
+// reachable. Without it, from the server's own address, there is nothing to report.
+export interface AgentState { mode: 'online' | 'offline' | 'syncing' | null; queued: number }
+let agent: AgentState = { mode: null, queued: 0 };
+const listeners = new Set<() => void>();
+export const getAgentState = () => agent;
+export const subscribeAgent = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+function noteAgent(res: Response) {
+  const mode = res.headers.get('x-crescent-mode');
+  if (!mode) return;
+  const next: AgentState = { mode: mode as AgentState['mode'], queued: Number(res.headers.get('x-crescent-queued')) || 0 };
+  if (next.mode !== agent.mode || next.queued !== agent.queued) { agent = next; listeners.forEach(fn => fn()); }
+}
+
 export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   const token = readStoredToken();
@@ -19,6 +33,7 @@ export async function api<T = any>(method: string, url: string, body?: unknown):
   } catch {
     throw new ApiError(0, 'Cannot reach the server. Check the network connection.');
   }
+  noteAgent(res);
   const data = await res.json().catch(() => null);
   if (!res.ok || data === null) {
     // 502-504 come from a proxy in front of a stopped server

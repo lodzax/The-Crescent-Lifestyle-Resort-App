@@ -59,6 +59,15 @@ const SCHEMA = [
      applied_at BIGINT NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS meta (k VARCHAR(32) PRIMARY KEY, v BIGINT NOT NULL)`,
+  // Client computers that may send sales made while the server could not be reached
+  `CREATE TABLE IF NOT EXISTS devices (
+     id VARCHAR(64) PRIMARY KEY,
+     name VARCHAR(120) NOT NULL,
+     secret_hash CHAR(64) NOT NULL,
+     enrolled_by VARCHAR(120) NOT NULL,
+     enrolled_at VARCHAR(40) NOT NULL,
+     last_seen VARCHAR(40) NOT NULL DEFAULT 'Never'
+   ) CHARACTER SET utf8mb4`,
 ];
 
 // Columns added after the first release. CREATE TABLE IF NOT EXISTS leaves an installed table as it is,

@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.6.2.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.7.0.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -345,6 +345,26 @@ closed until the next session is opened.
 > **Rules to stress:** only the person who opened the session, or a manager, can close it. A cashier who made a
 > mistake on a sale asks a manager to void it or take items back ([Module 7](#72-void-a-sale-or-take-items-back));
 > they never "fix" it by ringing up a negative sale or by adjusting the count.
+
+### 2.9 When the server cannot be reached
+
+On a computer with the Crescent **client** installed ([INSTALL.md](../../INSTALL.md#working-offline)), a power cut or
+network fault does not stop the till. A yellow banner reads **Working offline**, with the number of changes waiting.
+
+1. Carry on selling at the till that is open. Receipts print as usual.
+2. If you must close, do it as usual. The Z-report that shows is **provisional**; the real one appears once the
+   server has the sales.
+3. If you are signed out, sign in again with your own password. This works only if you signed in on this computer
+   while connected in the last 7 days.
+4. Leave the computer switched on and connected to the network. When the server is back, the banner turns blue
+   (**Sending ... saved changes**) and then disappears. Nothing needs to be pressed.
+
+Some things need the server and show a message instead: opening a till, charging a meal to a room, taking payment for a
+stay, voids and returns, and changes to bookings, stock or staff.
+
+> **Rules to stress:** never delete the saved data or uninstall the client while the banner says changes are waiting.
+> A manager checks **Offline · check** sales in Sales: they arrived after their till was closed, or stock had run out
+> meanwhile, and the sale details say what to look at.
 
 ---
 
@@ -762,6 +782,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] At the Entrance Gate, issues tickets to walk-in and drive-in visitors, with the vehicle's registration number
 - [ ] Prints a receipt and shows an A4 tax invoice
 - [ ] Closes the session with a correct count and reads the Z-report
+- [ ] Knows what to do when the banner says **Working offline**, and what cannot be done meanwhile
 - [ ] Knows to call a manager for a wrong sale
 
 **Receptionist** (Cashier items for their terminals, plus)
@@ -802,6 +823,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Processes a return and a void with a reason
 - [ ] Reads Transactions and Audit Logs
 - [ ] Closes a session that a cashier left open
+- [ ] Finds the **Offline · check** sales in Sales and reads why they were flagged
 - [ ] Deletes a stock item added by mistake, and knows why a menu item's stock cannot be deleted
 
 **Admin**

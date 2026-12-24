@@ -117,6 +117,10 @@ export interface POSOrder {
   sessionId?: string; // POS session it belongs to
   arrival?: Arrival; // Entrance Gate only: how the visitors came in
   vehicleReg?: string; // Entrance Gate drive-in only: the vehicle's registration number
+  recordedOffline?: boolean; // rung up on a client computer that could not reach the server
+  syncedAt?: string; // when the server received an offline sale
+  deviceName?: string; // the client computer that recorded an offline sale
+  offlineNotes?: string[]; // what did not match when an offline sale reached the server, for a manager to check
   voided?: { at: string; by: string; reason: string; refundSessionId?: string };
   returns?: POSReturn[];
   id: string;

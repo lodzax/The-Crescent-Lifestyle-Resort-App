@@ -174,7 +174,7 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
                       <span className="font-bold text-slate-900">{order.orderNumber}</span>
                       <span className="text-slate-500">{when(order.timestamp)}</span>
                       <span className="font-semibold">{terminalOf(order)}</span>
-                      <span className="flex-1 text-slate-500">{[order.customerName || order.tableOrRoom, order.vehicleReg].filter(Boolean).join(' · ')}</span>
+                      <span className="flex-1 text-slate-500">{[order.customerName || order.tableOrRoom, order.vehicleReg].filter(Boolean).join(' · ')}{order.recordedOffline && <span className={`ml-2 text-[11px] font-bold px-1.5 py-0.5 rounded-lg border ${order.offlineNotes?.length ? 'bg-red-50 text-red-700 border-red-100' : 'bg-amber-50 text-amber-800 border-amber-100'}`}>{order.offlineNotes?.length ? 'Offline · check' : 'Offline'}</span>}</span>
                       <span className={`px-2 py-0.5 rounded-lg border font-bold ${STATE_STYLE[status]}`}>{status}</span>
                       <span className={`font-bold ${order.voided ? 'line-through text-slate-400' : ''}`}>{money(order.voided ? amounts.gross : amounts.net)}</span>
                     </button>
@@ -220,6 +220,12 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
                         {order.guestBookingId && ' · Charged to room'}
                         {amounts.currency !== 'USD' && ` · ${amounts.currency} at ${saleOf(order).rate} per USD`}
                       </p>
+                      {order.recordedOffline && (
+                        <p className="text-amber-800">
+                          Recorded offline{order.deviceName ? ` on ${order.deviceName}` : ''}, sent to the server {order.syncedAt ? when(order.syncedAt) : ''}.
+                          {order.offlineNotes?.map((n, i) => <span key={i} className="block font-bold">Check: {n}</span>)}
+                        </p>
+                      )}
                       {order.voided && <p className="text-rose-700">Voided {when(order.voided.at)} by {order.voided.by}: {order.voided.reason}</p>}
                       {order.returns?.map(r => (
                         <p key={r.id} className="text-amber-800">

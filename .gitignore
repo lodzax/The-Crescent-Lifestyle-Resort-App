@@ -12,3 +12,5 @@ installer/cache/
 installer/stage/
 installer/stage-linux/
 release/
+installer/stage-client/
+installer/stage-linux-client/

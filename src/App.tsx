@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { computeRevenueTrend, uid } from './utils';
-import { api, attempt } from './api';
+import { api, attempt, getAgentState, subscribeAgent } from './api';
 import { createSync, Collection, Snapshot, Sync } from './sync';
 import { loadSessionToken, saveSessionToken, consumeExpiredNotice, touchActivity, clearActivity } from './auth';
 import { useIdleTimeout } from './useIdleTimeout';
@@ -108,7 +108,8 @@ export default function App() {
   const [saveError, setSaveError] = useState('');
   const syncRef = useRef<Sync | null>(null);
   const [logoutNotice, setLogoutNotice] = useState<string>(() => (consumeExpiredNotice() ? TIMEOUT_NOTICE : ''));
-  const isOffline = !connected;
+  const agent = useSyncExternalStore(subscribeAgent, getAgentState);
+  const isOffline = !connected || agent.mode === 'offline';
   const [syncedOverlay, setSyncedOverlay] = useState<boolean>(false);
 
   // Core database state variables
@@ -1026,7 +1027,17 @@ export default function App() {
 
           {/* Core Content Segment with Tight Responsive Padding */}
           <main className="flex-1 p-4 md:p-5 lg:p-6 space-y-4 max-w-7xl w-full mx-auto">
-            {isOffline && (
+            {isOffline && agent.mode === 'offline' && (
+              <div role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+                <strong>Working offline.</strong> Sales and till closing are saved on this computer ({agent.queued} waiting) and are sent to the server automatically when it can be reached. Opening a till, charging a room, stay payments, voids and changes to bookings, stock or staff need the server.
+              </div>
+            )}
+            {agent.mode === 'syncing' && (
+              <div role="status" className="text-sm text-sky-900 bg-sky-50 border border-sky-200 rounded-xl px-4 py-3">
+                The server is back. Sending {agent.queued} saved change{agent.queued === 1 ? '' : 's'} from this computer…
+              </div>
+            )}
+            {isOffline && agent.mode !== 'offline' && (
               <div role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
                 Cannot reach the server. Changes made now are not saved until the connection returns, so keep this page open.
               </div>
