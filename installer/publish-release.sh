@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Attaches the installers in release/ to the GitHub release for this version, replacing whatever is there.
+# Attaches the installers in release/ (and INSTALL.md) to the GitHub release for this version, replacing whatever is there.
 # Run installer/build.sh first. Needs: gh (GitHub CLI) signed in with `gh auth login`, and 7z.
 # Each file is checked to be the installer its name says before anything is uploaded.
 set -euo pipefail
@@ -15,7 +15,8 @@ CLIENT_EXE="release/CrescentClientSetup-$VERSION.exe"
 SERVER_SH="release/CrescentServerSetup-$VERSION.sh"
 CLIENT_SH="release/CrescentClientSetup-$VERSION.sh"
 SUMS="release/SHA256SUMS.txt"
-FILES=("$SERVER_EXE" "$CLIENT_EXE" "$SERVER_SH" "$CLIENT_SH" "$SUMS")
+GUIDE="INSTALL.md" # the install guide, attached so a release carries the instructions that match it
+FILES=("$SERVER_EXE" "$CLIENT_EXE" "$SERVER_SH" "$CLIENT_SH" "$SUMS" "$GUIDE")
 
 for f in "${FILES[@]}"; do [ -f "$f" ] || fail "$f is missing; run installer/build.sh first"; done
 (cd release && sha256sum -c --quiet SHA256SUMS.txt) || fail "SHA256SUMS.txt does not match the files; rebuild"
@@ -47,7 +48,7 @@ gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | whil
 done
 
 echo "== Checking what GitHub now serves"
-gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | select(.name != "SHA256SUMS.txt") | "\(.digest | sub("^sha256:"; ""))  ./\(.name)"' |
+gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | select(.name != "SHA256SUMS.txt" and .name != "INSTALL.md") | "\(.digest | sub("^sha256:"; ""))  ./\(.name)"' |
   sort > "release/.published-$VERSION.txt"
 if sort "$SUMS" | diff -u - "release/.published-$VERSION.txt"; then
   rm -f "release/.published-$VERSION.txt"
