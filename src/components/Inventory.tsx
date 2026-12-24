@@ -13,10 +13,12 @@ import {
   Package, 
   X,
   RefreshCw,
-  FolderOpen
+  FolderOpen,
+  Trash2
 } from 'lucide-react';
 import { InventoryItem, InventoryDepartment, OperationalRole, POSOrder } from '../types';
 import { uid } from '../utils';
+import { canDeleteInventory } from '../permissions';
 import InventoryImport from './InventoryImport';
 
 interface InventoryProps {
@@ -25,6 +27,7 @@ interface InventoryProps {
   role: OperationalRole;
   onUpdateStock: (id: string, amount: number) => void;
   onAddInventoryItem: (item: InventoryItem) => void;
+  onDeleteInventoryItem: (id: string) => void;
   onAddMessage: (msg: string) => void;
   posLinkedIds: Set<string>;
   onImportInventory: (added: InventoryItem[], updated: InventoryItem[], fileName: string) => void;
@@ -46,10 +49,34 @@ export default function Inventory({
   role, 
   onUpdateStock, 
   onAddInventoryItem, 
+  onDeleteInventoryItem,
   onAddMessage,
   posLinkedIds,
   onImportInventory
 }: InventoryProps) {
+  // Deleting is permanent, so it asks first, and an item that a menu item sells from cannot be deleted
+  const canDelete = canDeleteInventory(role);
+  const deleteButton = (item: InventoryItem) => {
+    const onMenu = posLinkedIds.has(item.id);
+    return (
+      <button
+        type="button"
+        disabled={onMenu}
+        title={onMenu ? 'A menu item sells from this stock item. Remove it from the menu first.' : `Delete ${item.name}`}
+        aria-label={`Delete ${item.name}`}
+        onClick={() => {
+          const left = item.stock > 0 ? ` It still has ${item.stock} ${item.unit} in stock, which will no longer be counted.` : '';
+          if (!window.confirm(`Delete "${item.name}" (${item.sku}) from inventory?${left} Past deliveries and sales keep their records. This cannot be undone.`)) return;
+          onDeleteInventoryItem(item.id);
+          onAddMessage(`Deleted ${item.name} from inventory.`);
+        }}
+        className="text-[11px] font-bold inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+      >
+        <Trash2 className="h-3 w-3" /> Delete
+      </button>
+    );
+  };
+
   // Analytics & Reorder Suggestion Engine
   const usageStats = React.useMemo(() => {
     const stats: { [key: string]: { totalQty: number; orderCount: number; lastUsed: string | null } } = {};
@@ -495,6 +522,7 @@ export default function Inventory({
                 <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Supplier</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Cost</th>
                 <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Stock / Min</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Status</th>
                 {role !== 'Receptionist' && <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Quick audit</th>}
+                {canDelete && <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Delete</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -523,6 +551,7 @@ export default function Inventory({
                         >+5</button>
                       </td>
                     )}
+                    {canDelete && <td className="px-3 py-2 text-right">{deleteButton(item)}</td>}
                   </tr>
                 );
               })}
@@ -623,6 +652,8 @@ export default function Inventory({
                     </div>
                   </div>
                 )}
+
+                {canDelete && <div className="flex justify-end">{deleteButton(item)}</div>}
 
               </div>
             );

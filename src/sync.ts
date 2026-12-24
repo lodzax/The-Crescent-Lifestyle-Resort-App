@@ -123,6 +123,10 @@ export function createSync(handlers: Handlers) {
         if (name === collection && !ids.has(id)) queue({ type: 'delete', collection, id });
       }
     },
+    // An explicit delete, for the few records that may be removed one at a time
+    remove(collection: Collection, id: string) {
+      queue({ type: 'delete', collection, id });
+    },
     add(collection: Collection, doc: { id: string }) {
       queue({ type: 'insert', collection, id: doc.id, data: doc });
     },

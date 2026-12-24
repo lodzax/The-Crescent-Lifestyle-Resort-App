@@ -36,7 +36,8 @@ How to read the screenshots:
 ### Use a training copy, not the live system
 
 Everything done in the app is permanent and is recorded in the audit log: sales, voids, closed till sessions, goods
-received, staff accounts and roster rows cannot be deleted. Train on a **separate training server** so that practice
+received, staff accounts and roster rows cannot be deleted (only an Admin or General Manager can delete a stock
+item). Train on a **separate training server** so that practice
 sales and practice mistakes never mix with real takings.
 
 1. Install a second server on a spare computer, following [INSTALL.md](../../INSTALL.md) (Windows or Linux). Use a
@@ -502,6 +503,16 @@ loaded with **Import XLSX**; **Template** downloads the spreadsheet layout to fi
 
 ![Adding a stock item](images/inventory-add-item.png)
 
+**Deleting a stock item.** An Admin or General Manager can remove an item that was added by mistake or is no longer
+used. Press **Delete** on the item and confirm; the box shows how much stock it still has. Other roles do not see the
+button. A few rules:
+
+- It cannot be undone, and the deletion is written to the audit log (**Delete SKU**).
+- An item that a menu item sells from has a greyed-out **Delete**. Delete that menu item on its Point of Sale
+  terminal first; its stock item stays in Inventory and can then be deleted.
+- Past deliveries and sales keep their records. A delivery that was being captured for the item fails with a message,
+  and the line must be removed.
+
 ### 5.3 Goods receiving
 
 Record every delivery when it arrives, with the supplier's delivery note in hand.
@@ -791,6 +802,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Processes a return and a void with a reason
 - [ ] Reads Transactions and Audit Logs
 - [ ] Closes a session that a cashier left open
+- [ ] Deletes a stock item added by mistake, and knows why a menu item's stock cannot be deleted
 
 **Admin**
 
@@ -859,7 +871,8 @@ receipt can be shown again from the *Retrieval* box under the cart, or downloade
 ### Can I delete a staff member, a roster row, a delivery or an audit entry?
 
 No, by design: they are part of the record. Suspend a staff account instead, and correct stock with a new delivery or
-an inventory correction.
+an inventory correction. The one exception is a stock item, which an Admin or General Manager can delete
+([5.2](#52-inventory)) when nothing on the menu sells from it.
 
 ### I forgot my password
 

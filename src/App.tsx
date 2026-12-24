@@ -4,7 +4,7 @@ import { api, attempt } from './api';
 import { createSync, Collection, Snapshot, Sync } from './sync';
 import { loadSessionToken, saveSessionToken, consumeExpiredNotice, touchActivity, clearActivity } from './auth';
 import { useIdleTimeout } from './useIdleTimeout';
-import { canAccess, canEditMenu, canUseTerminal, pageLabel } from './permissions';
+import { canAccess, canDeleteInventory, canEditMenu, canUseTerminal, pageLabel } from './permissions';
 import SessionWarning from './components/SessionWarning';
 import { 
   Bell, 
@@ -275,6 +275,16 @@ export default function App() {
     persistState('crescent_inventory', updated);
     appendAuditRecord('Register SKU', item.department, `Added ${item.name} under SKU code ${item.sku}`);
     appendLog(`Supply asset SKU ${item.sku} commissioned into inventory.`);
+  };
+
+  // The server refuses it for anyone but an Admin or General Manager, or while a menu item sells from the item
+  const handleDeleteInventoryItem = (id: string) => {
+    const target = inventory.find(i => i.id === id);
+    if (!target || !canDeleteInventory(currentRole)) return;
+    setInventory(inventory.filter(i => i.id !== id));
+    syncRef.current?.remove('inventory', id);
+    appendAuditRecord('Delete SKU', target.department, `Deleted ${target.name} (SKU ${target.sku}) with ${target.stock} ${target.unit} in stock`);
+    appendLog(`Stock item ${target.sku} deleted from inventory.`);
   };
 
   // Spreadsheet import: all rows are saved together
@@ -1138,6 +1148,7 @@ export default function App() {
                     role={currentRole}
                     onUpdateStock={handleUpdateStock}
                     onAddInventoryItem={handleAddInventoryItem}
+                    onDeleteInventoryItem={handleDeleteInventoryItem}
                     posLinkedIds={new Set(posItems.map(i => i.stockId || ''))}
                     onImportInventory={handleImportInventory}
                     onAddMessage={appendLog}

@@ -43,6 +43,9 @@ export const canUseTerminal = (user: { role: OperationalRole; posTerminals?: str
   !needsTerminal(user.role) || !!user.posTerminals?.includes(terminal);
 
 // Cashiers sell; they do not change the menu or the guests' stays
+// Removing a stock item is permanent, so it is left to the people who can also void a sale
+export const canDeleteInventory = (role: OperationalRole): boolean => role === 'Admin' || role === 'General Manager';
+
 export const canEditMenu = (role: OperationalRole): boolean => role !== 'Cashier';
 
 export const pageLabel = (tab: string): string => PAGES.find(p => p.id === tab)?.label || tab;

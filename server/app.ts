@@ -3,7 +3,7 @@ import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordColumns, write } from './db';
-import { ALL_ROLES, canAccess, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
+import { ALL_ROLES, canAccess, canDeleteInventory, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
 import { BillingInvoice, OperationalRole, POSOrder, POSReturn, PosSession } from '../src/types';
@@ -322,6 +322,18 @@ async function checkCashierChange(c: PoolConnection, user: SessionUser, op: Op, 
   }
 }
 
+// A stock item is removed only by a manager, and never while a menu item still sells from it
+async function checkInventoryDelete(c: PoolConnection, user: SessionUser, id: string) {
+  if (!canDeleteInventory(user.role)) throw new HttpError(403, 'Only an Admin or General Manager can delete a stock item.');
+  const [rows] = await c.query<RowDataPacket[]>("SELECT id, data FROM records WHERE collection = 'posItems'");
+  for (const row of rows) {
+    const menuItem = JSON.parse(row.data);
+    if ((menuItem.stockId || `INV-${row.id}`) === id) {
+      throw new HttpError(409, `"${menuItem.name}" on the menu sells from this stock item. Remove it from the menu first.`);
+    }
+  }
+}
+
 // Applies one browser change inside the batch transaction, enforcing the rules the UI also follows
 async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: boolean): Promise<void> {
   const { type, collection, id } = op;
@@ -343,7 +355,8 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     if (type !== 'delete') checkQuotation(op.data);
   }
   if (collection === 'posSessions') throw new HttpError(403, 'POS sessions are opened and closed from the Point of Sale.');
-  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted') throw new HttpError(403, 'These records cannot be deleted.');
+  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted' && collection !== 'inventory') throw new HttpError(403, 'These records cannot be deleted.');
+  if (type === 'delete' && collection === 'inventory') await checkInventoryDelete(c, user, id);
   if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived')) throw new HttpError(403, 'History records cannot be edited.');
   if (collection === 'posItems' || collection === 'posDeleted') await checkMenuChange(c, user, op);
   if (user.role === 'Cashier') await checkCashierChange(c, user, op, withSale);
