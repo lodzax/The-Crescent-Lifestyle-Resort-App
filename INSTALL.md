@@ -5,7 +5,8 @@
   - 64-bit Windows 10/11 or Windows Server 2016 or newer, or
   - 64-bit x86 Linux with systemd and glibc 2.28 or newer (for example Ubuntu 20.04, Debian 11, Fedora, RHEL 8,
     openSUSE, Arch or newer).
-- **Clients:** any computer or tablet on the same network with a current web browser.
+- **Clients:** any computer or tablet on the same network with a current web browser. For clients outside the
+  network, see [Putting it on the internet](#putting-it-on-the-internet-vps-and-cloudflare-tunnel).
 
 ## Windows server
 1. Run `CrescentServerSetup-1.6.1.exe` as an administrator. The installer is not code-signed, so Windows SmartScreen
@@ -58,7 +59,8 @@ If a command is missing, install it: `sudo apt-get install -y xz-utils iproute2`
   ```
 - **Firewall:** if `ufw` or `firewalld` is active, the web port is opened to private network addresses only
   (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). Otherwise no rules are changed, so on a server with a public address,
-  block the port from the internet yourself.
+  block the port from the internet yourself. To serve clients over the internet, see
+  [Putting it on the internet](#putting-it-on-the-internet-vps-and-cloudflare-tunnel).
 
 ### Install
 1. Copy the installer and its checksum file to the server:
@@ -175,6 +177,103 @@ The installer stops with a plain error. Fix the cause and run it again: a rerun 
 
 If clients cannot connect, check that the firewall allows the port from the LAN, the server's address has not changed
 and the server is awake.
+
+### Putting it on the internet (VPS and Cloudflare Tunnel)
+Use this to let clients reach the server from anywhere with a browser, for example on a rented VPS. A Cloudflare Tunnel
+needs no open web ports, no certificate on the server and no changes to any other website running there: the server
+makes an outbound connection to Cloudflare, which serves `https://YOUR-DOMAIN` and passes the traffic through.
+
+| You need | Notes |
+|---|---|
+| A Linux VPS | Same requirements as [Before you start](#before-you-start), with SSH access as root or a `sudo` user. |
+| A domain name | Any registrar. Its DNS will move to Cloudflare. |
+| A free Cloudflare account | <https://dash.cloudflare.com>. The Free plan is enough. |
+
+Cloudflare sits between the users and the server, terminates HTTPS and can see the traffic.
+
+**1. Install Crescent on the VPS.** Follow [Install](#install), but keep the app off the public internet:
+- Use a port that is free on the VPS, for example `--port 8180` (check with `ss -ltn | grep :8180`). The app listens on
+  every address, so also block the port from outside. The tunnel connects from the server itself, so local traffic still
+  works. On a server without `ufw` or `firewalld`:
+  ```bash
+  sudo iptables -I INPUT 1 -p tcp --dport 8180 -j DROP
+  sudo iptables -I INPUT 1 -i lo -p tcp --dport 8180 -j ACCEPT
+  ```
+  These rules are lost on reboot. Put them in a small systemd service that runs before the network starts, or use your
+  distribution's firewall persistence. If something else on the VPS (for example a Docker proxy) must reach the
+  port, also allow its network range.
+- For a first install with no questions asked, set `CRESCENT_ADMIN_EMAIL`, `CRESCENT_ADMIN_PASSWORD` and
+  `CRESCENT_ADMIN_NAME` (see Unattended install above). After signing in, create your own administrator and change the
+  password.
+- Check that it answers: `curl -s http://127.0.0.1:8180/api/health` prints `{"ok":true}`.
+
+**2. Put the domain on Cloudflare.**
+1. In Cloudflare choose **Add a domain**, enter it and pick the Free plan.
+2. At your registrar replace the domain's nameservers with the two Cloudflare shows. Wait until Cloudflare marks the
+   domain **Active** (minutes to a few hours).
+3. Delete any imported `A` or `AAAA` records for the name you will use (for example the root and `www`). The tunnel
+   creates its own record, and Cloudflare refuses to if one is already there.
+
+**3. Install `cloudflared` on the VPS** (Debian and Ubuntu; other systems: see Cloudflare's downloads page):
+```bash
+sudo mkdir -p /usr/share/keyrings
+sudo curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
+echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" |
+  sudo tee /etc/apt/sources.list.d/cloudflared.list
+sudo apt-get update && sudo apt-get install -y cloudflared
+```
+
+**4. Authorize the VPS to use your domain (once).**
+```bash
+sudo cloudflared tunnel login
+```
+Open the `https://dash.cloudflare.com/...` link it prints, choose your domain and authorize. The command finishes by
+itself and saves a certificate in `/root/.cloudflared/cert.pem`. This certificate can manage DNS for the domain, so keep
+it on the server only.
+
+**5. Create the tunnel and point the domain at it.** Replace `YOUR-DOMAIN` with your domain:
+```bash
+sudo cloudflared tunnel create crescent                    # prints the tunnel ID
+sudo cloudflared tunnel route dns crescent YOUR-DOMAIN
+sudo cloudflared tunnel route dns crescent www.YOUR-DOMAIN   # optional
+```
+If it says a record already exists, delete that record in Cloudflare (step 2), or add `--overwrite-dns` to replace it.
+
+**6. Run the tunnel as a service.** Replace `TUNNEL-ID` with the ID from step 5, and `8180` if you used another port:
+```bash
+sudo mkdir -p /etc/cloudflared
+sudo cp /root/.cloudflared/TUNNEL-ID.json /etc/cloudflared/ && sudo chmod 600 /etc/cloudflared/TUNNEL-ID.json
+sudo tee /etc/cloudflared/config.yml >/dev/null <<'EOF'
+tunnel: TUNNEL-ID
+credentials-file: /etc/cloudflared/TUNNEL-ID.json
+ingress:
+  - hostname: YOUR-DOMAIN
+    service: http://127.0.0.1:8180
+  - hostname: www.YOUR-DOMAIN
+    service: http://127.0.0.1:8180
+  - service: http_status:404
+EOF
+sudo cloudflared --config /etc/cloudflared/config.yml tunnel ingress validate
+sudo cloudflared --config /etc/cloudflared/config.yml service install
+systemctl is-active cloudflared                            # active (it also starts on boot)
+```
+
+**7. Check it.** Open `https://YOUR-DOMAIN` in a browser and sign in. From any computer:
+```bash
+curl -s https://YOUR-DOMAIN/api/health                     # {"ok":true}
+curl -s -m 8 -o /dev/null -w '%{http_code}\n' http://YOUR-VPS-IP:8180/   # 000: the port is closed from outside
+```
+
+Good to know:
+- Upgrades work as in [Linux data, backups and upgrades](#linux-data-backups-and-upgrades): run the new installer with the
+  same `--port`. The tunnel is not touched.
+- Another program already on the VPS is not affected, and nothing of theirs is edited. Do not add Crescent to
+  another application's own web server configuration: its next deployment can overwrite your change.
+- Backups are on the VPS disk. Copy them to another machine: a lost VPS takes them with it.
+- To remove the tunnel: `sudo cloudflared service uninstall`, then `sudo cloudflared tunnel delete crescent`, and delete
+  the domain's records in Cloudflare.
+- If the browser shows a Cloudflare error (1033 or 502), check `systemctl status cloudflared` and
+  `curl -s http://127.0.0.1:8180/api/health` on the VPS.
 
 ## Clients
 Open `http://SERVER-NAME:8080` in a browser, or install a shortcut:
