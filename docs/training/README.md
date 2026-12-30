@@ -524,8 +524,16 @@ order.
 > alert list also adds stock immediately.
 
 To add a new stock item press **Add Strategic SKU**, fill in the name, SKU, division, opening stock, minimum level
-(**Alert Floor Trigger**), unit, cost, **Selling Price (USD)** (optional) and supplier, and press **Commit SKU & Register Alert**. Many items at once can be
+(**Alert Floor Trigger**), **Unit Measure** (kgs, units, liters, bottles, boxes or cases), cost, **Selling Price (USD)** and supplier, and press **Commit SKU & Register Alert**. Many items at once can be
 loaded with **Import XLSX**; **Template** downloads the spreadsheet layout to fill in.
+
+**Selling on a terminal.** An item in the **Restaurant**, **Cafe** or **Butchery** division is sold at that division's POS
+terminal (**Restaurant**, **Cafe Bar** or **Butchery**), so its **Selling Price** is required. The item appears on that
+terminal's product list as soon as it is saved, at that price, and each sale takes it off the shelf. Items in other
+divisions are not sold at a till, so their price is optional. An item added without a price earlier does not appear on a
+terminal until you give it one: press **Update** on the item and enter the selling price.
+
+![A new Cafe item on the Cafe Bar terminal](images/pos-stock-item-on-terminal.png)
 
 ![Adding a stock item](images/inventory-add-item.png)
 
@@ -564,10 +572,12 @@ Record every delivery when it arrives, with the supplier's delivery note in hand
 
 1. Go to **Goods Receiving**.
 2. Enter the **Supplier**, the **Delivery note / invoice no.** and the **Date received**.
-3. For each item delivered, choose the **Item**, then enter the **Quantity** and **Unit cost**. **Add line** adds
-   another item. An item that is not listed must be added under Inventory first.
+3. For each item delivered, choose the **Item**, then enter the **Quantity** and either the **Unit cost (USD)** or the
+   **Total cost (USD)** for the line. Whichever you type, the other is worked out: copy the line total from the
+   supplier's invoice, or the price per unit from the price list. **Add line** adds another item. An item that is not
+   listed must be added under Inventory first.
 4. Add **Notes** if needed (damaged goods, short delivery).
-5. Check the **Total cost** against the supplier's note and press **Receive goods**.
+5. Check the **Total cost** at the bottom (the sum of the line totals) against the supplier's note and press **Receive goods**.
 
 ![Recording a delivery](images/receive-goods.png)
 

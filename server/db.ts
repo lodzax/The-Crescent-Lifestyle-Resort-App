@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import mysql, { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { INITIAL_INVENTORY, INITIAL_POS_ITEMS } from '../src/data';
+import { menuItemFor } from '../src/menuFromStock';
 
 export interface DbConfig { host: string; port: number; user: string; password: string; database: string }
 
@@ -102,6 +103,29 @@ async function renameWings(pool: Pool) {
   if (changed) await pool.query("UPDATE meta SET v = v + 1 WHERE k = 'rev'");
 }
 
+// Stock items for the Restaurant, Cafe and Butchery that have a selling price but were never put on a terminal's menu
+// (before a menu entry was made with the stock item) are added once. Later removals from the menu are left alone.
+async function menuForStockItems(pool: Pool) {
+  const [[done]] = await pool.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM meta WHERE k = 'menuFromStock'");
+  const [[any]] = await pool.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM records WHERE collection = 'inventory'");
+  if (Number(done.n)) return;
+  const markDone = () => pool.query("INSERT INTO meta (k, v) VALUES ('menuFromStock', 1) ON DUPLICATE KEY UPDATE v = v");
+  if (!Number(any.n)) return void await markDone(); // a new database: its stock is seeded below
+  const [stock] = await pool.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'inventory'");
+  const [menuRows] = await pool.query<RowDataPacket[]>("SELECT id, data FROM records WHERE collection = 'posItems'");
+  const menu: { id: string; stockId?: string }[] = menuRows.map(r => ({ id: r.id as string, stockId: JSON.parse(r.data).stockId as string | undefined }));
+  let added = 0;
+  for (const row of stock) {
+    const entry = menuItemFor(JSON.parse(row.data), menu);
+    if (!entry) continue;
+    await pool.query("INSERT IGNORE INTO records (collection, id, data) VALUES ('posItems', ?, ?)", [entry.id, JSON.stringify(entry)]);
+    menu.push(entry);
+    added++;
+  }
+  await markDone();
+  if (added) await pool.query("UPDATE meta SET v = v + 1 WHERE k = 'rev'");
+}
+
 // A terminal's name is stored on staff accounts, sessions and sales, so renaming one rewrites them.
 // Audit history keeps the name as it was at the time. Safe to run on every start.
 const RENAMED_TERMINALS: [string, string][] = [['Espresso Bar', 'Cafe Bar'], ['Dining Room', 'Restaurant'], ['The Butchery', 'Butchery'], ['Conferences', 'Conferencing']];
@@ -162,6 +186,7 @@ export async function initSchema(pool: Pool) {
   await addMissingColumns(pool);
   await renameTerminals(pool);
   await renameWings(pool);
+  await menuForStockItems(pool);
   const [rows] = await pool.query<RowDataPacket[]>("SELECT v FROM meta WHERE k = 'rev'");
   if (rows.length > 0) return;
   const c = await pool.getConnection();

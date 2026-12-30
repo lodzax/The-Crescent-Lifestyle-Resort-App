@@ -87,7 +87,7 @@ export interface GoodsReceipt {
   reference: string; // supplier's delivery note or invoice number
   receivedDate: string; // yyyy-mm-dd
   notes: string;
-  items: { inventoryId: string; name: string; sku: string; unit: string; quantity: number; unitCostUSD: number }[];
+  items: { inventoryId: string; name: string; sku: string; unit: string; quantity: number; unitCostUSD: number; totalCostUSD?: number }[]; // a line's total is quantity x unit cost to the cent; older deliveries have none
   totalCostUSD: number;
   receivedBy: string; // filled in by the server
   timestamp: string;

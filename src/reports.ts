@@ -439,7 +439,7 @@ export function goodsReceivedReport(data: ReportData, p: Period): Report {
     { type: 'table', title: 'By supplier', columns: [col('Supplier', 50), col('Deliveries', 18, 'count'), col('Cost', 22, 'money')],
       rows: group(list, g => g.supplier).map(([name, own]) => [name, own.length, sum(own, g => g.totalCostUSD)]), total: ['Total', list.length, total] },
     { type: 'table', title: 'Items received', columns: [col('Date', 22), col('GRN', 24), col('Supplier', 30), col('Item', 36), col('Quantity', 16, 'count'), col('Unit cost', 16, 'money'), col('Cost', 18, 'money')],
-      rows: list.flatMap(g => g.items.map(i => [day(g.receivedDate), g.grnNumber, g.supplier, i.name, i.quantity, i.unitCostUSD, cents(i.quantity * i.unitCostUSD)])),
+      rows: list.flatMap(g => g.items.map(i => [day(g.receivedDate), g.grnNumber, g.supplier, i.name, i.quantity, i.unitCostUSD, i.totalCostUSD ?? cents(i.quantity * i.unitCostUSD)])),
       total: ['Total', '', '', '', '', '', total] },
   ], true);
 }

@@ -7,6 +7,8 @@ import { ALL_ROLES, canAccess, canDeleteExpense, canDeleteInventory, canDeleteSu
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
 import { expenseChanges, expenseProblem } from '../src/expenses';
+import { lineTotal } from '../src/receiving';
+import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
 import { BillingInvoice, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockIssue, Supplier } from '../src/types';
@@ -90,9 +92,9 @@ async function receiveGoods(c: PoolConnection, user: SessionUser, doc: any) {
       lastUpdated: new Date().toISOString(),
     };
     await c.query("UPDATE records SET data = ?, version = version + 1 WHERE collection = 'inventory' AND id = ?", [JSON.stringify(next), item.id]);
-    items.push({ inventoryId: item.id, name: item.name, sku: item.sku, unit: item.unit, quantity: line.quantity, unitCostUSD: line.unitCostUSD });
+    items.push({ inventoryId: item.id, name: item.name, sku: item.sku, unit: item.unit, quantity: line.quantity, unitCostUSD: line.unitCostUSD, totalCostUSD: lineTotal(line.quantity, line.unitCostUSD) });
   }
-  const totalCostUSD = Math.round(items.reduce((s, l) => s + l.quantity * l.unitCostUSD, 0) * 100) / 100;
+  const totalCostUSD = Math.round(items.reduce((s, l) => s + l.totalCostUSD, 0) * 100) / 100;
   return { ...doc, items, totalCostUSD, receivedBy: user.name, timestamp: new Date().toISOString() };
 }
 
@@ -136,6 +138,23 @@ async function checkSupplierChange(c: PoolConnection, user: SessionUser, type: s
   const problem = supplierProblem(op.data);
   if (problem) throw new HttpError(400, problem);
   if (nameTaken(await suppliersOf(c), op.data.name, type === 'update' ? op.id : undefined)) throw new HttpError(409, `A supplier called "${op.data.name.trim()}" is already registered.`);
+}
+
+// A stock item for a department with a terminal gets its menu entry when it first has a selling price, so it appears
+// on that terminal. Done here, in the same step, so two computers cannot both create it.
+async function menuFromInventory(c: PoolConnection, user: SessionUser, item: InventoryItem, before?: InventoryItem) {
+  if (before && hasSellingPrice(before) && before.department === item.department) return;
+  const [rows] = await c.query<RowDataPacket[]>("SELECT id, data FROM records WHERE collection = 'posItems'");
+  const menu = rows.map(r => ({ id: r.id as string, stockId: JSON.parse(r.data).stockId as string | undefined }));
+  const entry = menuItemFor(item, menu);
+  if (!entry) return;
+  try {
+    await insertRecord(c, 'posItems', entry);
+  } catch (e: any) {
+    if (e.code === 'ER_DUP_ENTRY') return;
+    throw e;
+  }
+  await audit(c, user, 'Add Menu Item', `${entry.name} (${item.sku}) added to the ${entry.department} terminal at USD ${entry.priceUSD.toFixed(2)}, linked to its stock item`, entry.department);
 }
 
 async function nextExpenseNumber(c: PoolConnection): Promise<string> {
@@ -553,6 +572,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       throw new HttpError(409, 'A record with the same reference was just created on another computer.');
     }
     if (collection === 'suppliers') await audit(c, user, 'Create Supplier', `Registered ${doc.name} (${doc.category}, ${doc.paymentTerms}, ${doc.status})`, 'Procurement');
+    if (collection === 'inventory') await menuFromInventory(c, user, doc as InventoryItem);
     if (collection === 'expenses') await audit(c, user, 'Create Expense', `Captured ${expenseLine(doc)}`, 'Finance');
     return;
   }
@@ -610,6 +630,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   if (collection === 'expenses') next = { ...next, expenseNumber: current.expenseNumber, capturedBy: current.capturedBy, timestamp: current.timestamp, updatedBy: user.name, updatedAt: new Date().toISOString() };
 
   await c.query('UPDATE records SET data = ?, version = version + 1 WHERE collection = ? AND id = ?', [JSON.stringify(next), collection, id]);
+  if (collection === 'inventory' && !stockOnly) await menuFromInventory(c, user, next as InventoryItem, current as InventoryItem);
   if (collection === 'suppliers') {
     const changes = supplierChanges(current, next);
     await audit(c, user, 'Update Supplier', `${current.name}: ${changes.length ? changes.join('; ') : 'no field changed'}`, 'Procurement');

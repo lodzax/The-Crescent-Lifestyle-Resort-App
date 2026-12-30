@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { isSoldDepartment } from '../menuFromStock';
+import { terminalForDepartment } from '../sales';
 import Pagination, { usePagination } from './Pagination';
 import ViewToggle, { useViewMode } from './ViewToggle';
 import { 
@@ -290,6 +292,10 @@ export default function Inventory({
       alert("Please complete all required fields.");
       return;
     }
+    if (isSoldDepartment(dept) && !(parseFloat(sellingPrice) > 0)) {
+      alert(`Enter a selling price above zero. It puts ${itemName} on the ${terminalForDepartment(dept)} terminal.`);
+      return;
+    }
     if (sellingPrice !== '' && !(parseFloat(sellingPrice) >= 0)) {
       alert("The selling price cannot be negative.");
       return;
@@ -493,6 +499,7 @@ export default function Inventory({
                 className="w-full text-xs px-2 py-1.5 rounded-lg border border-slate-205 bg-slate-50/50 focus:outline-none"
               >
                 <option value="kgs">kgs (Kilograms)</option>
+                <option value="units">units (Single items)</option>
                 <option value="liters">liters (Volume)</option>
                 <option value="bottles">bottles (Beverages)</option>
                 <option value="boxes">boxes (Stationery)</option>
@@ -524,9 +531,11 @@ export default function Inventory({
                 step="0.01"
                 value={sellingPrice}
                 onChange={e => setSellingPrice(e.target.value)}
-                placeholder="optional, e.g. 35.00"
+                placeholder={isSoldDepartment(dept) ? 'e.g. 35.00' : 'optional, e.g. 35.00'}
+                required={isSoldDepartment(dept)}
                 className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-205 focus:outline-none bg-slate-50/50"
               />
+              {isSoldDepartment(dept) && <p className="text-[11px] text-slate-500">Required: the item appears on the {terminalForDepartment(dept)} terminal at this price.</p>}
             </div>
           </div>
 
@@ -1098,7 +1107,7 @@ function EditItemForm({ item, currentPrice, onMenu, onCancel, onSave }: {
   const [error, setError] = useState('');
   const set = (patch: Partial<typeof f>) => { setF(v => ({ ...v, ...patch })); setError(''); };
   const DEPTS: InventoryDepartment[] = ['Restaurant', 'Cafe', 'Butchery', 'Conferencing', 'Pool', 'Boma', 'Mini Island', 'General Housekeeping'];
-  const UNITS = Array.from(new Set(['kgs', 'liters', 'bottles', 'boxes', 'cases', item.unit]));
+  const UNITS = Array.from(new Set(['kgs', 'units', 'liters', 'bottles', 'boxes', 'cases', item.unit]));
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

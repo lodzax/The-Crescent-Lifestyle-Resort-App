@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { lineTotal, totalText, unitCostText } from '../receiving';
 import { PackageCheck, Plus, Trash2, Search, ChevronDown, ChevronRight, CheckCircle2 } from 'lucide-react';
 import { GoodsReceipt, InventoryItem } from '../types';
 import { uid } from '../utils';
@@ -11,9 +12,10 @@ interface Props {
   registered?: string[]; // active suppliers in the supplier register
 }
 
-interface Line { key: string; inventoryId: string; quantity: string; unitCost: string }
+// Unit cost and total cost move together; `basis` is the one the person typed last, and is kept when the quantity changes
+interface Line { key: string; inventoryId: string; quantity: string; unitCost: string; total: string; basis: 'unit' | 'total' }
 
-const newLine = (): Line => ({ key: uid('L'), inventoryId: '', quantity: '', unitCost: '' });
+const newLine = (): Line => ({ key: uid('L'), inventoryId: '', quantity: '', unitCost: '', total: '', basis: 'unit' });
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -30,7 +32,7 @@ export default function GoodsReceiving({ inventory, receipts, onReceive, registe
 
   const items = [...inventory].sort((a, b) => a.name.localeCompare(b.name));
   const suppliers = Array.from(new Set(registered.concat(inventory.map(i => i.supplier), receipts.map(r => r.supplier)).filter(Boolean))).sort();
-  const total = lines.reduce((sum, l) => sum + (Number(l.quantity) || 0) * (Number(l.unitCost) || 0), 0);
+  const total = lines.reduce((sum, l) => sum + (Number(l.total) || 0), 0);
 
   const setLine = (key: string, patch: Partial<Line>) => {
     setLines(ls => ls.map(l => l.key === key ? { ...l, ...patch } : l));
@@ -38,7 +40,26 @@ export default function GoodsReceiving({ inventory, receipts, onReceive, registe
   };
   const chooseItem = (key: string, inventoryId: string) => {
     const item = inventory.find(i => i.id === inventoryId);
-    setLine(key, { inventoryId, unitCost: item ? String(item.unitCostUSD) : '' });
+    setLines(ls => ls.map(l => {
+      if (l.key !== key) return l;
+      const unitCost = item ? String(item.unitCostUSD) : '';
+      return { ...l, inventoryId, unitCost, total: totalText(l.quantity, unitCost), basis: 'unit' };
+    }));
+    setDone('');
+  };
+  const setQuantity = (key: string, quantity: string) => {
+    setLines(ls => ls.map(l => l.key !== key ? l : l.basis === 'total'
+      ? { ...l, quantity, unitCost: unitCostText(quantity, l.total) }
+      : { ...l, quantity, total: totalText(quantity, l.unitCost) }));
+    setDone('');
+  };
+  const setUnitCost = (key: string, unitCost: string) => {
+    setLines(ls => ls.map(l => l.key !== key ? l : { ...l, unitCost, total: totalText(l.quantity, unitCost), basis: 'unit' }));
+    setDone('');
+  };
+  const setTotal = (key: string, value: string) => {
+    setLines(ls => ls.map(l => l.key !== key ? l : { ...l, total: value, unitCost: unitCostText(l.quantity, value), basis: 'total' }));
+    setDone('');
   };
 
   const submit = (e: React.FormEvent) => {
@@ -52,12 +73,13 @@ export default function GoodsReceiving({ inventory, receipts, onReceive, registe
       const item = inventory.find(i => i.id === l.inventoryId);
       const quantity = Number(l.quantity);
       const unitCost = Number(l.unitCost || 0);
+      if (l.total !== '' && !(Number(l.total) >= 0)) return setError(`Line ${n + 1}: the total cost cannot be negative.`);
       if (!item) return setError(`Line ${n + 1}: choose an item.`);
       if (!(quantity > 0) || Math.abs(quantity * 10 - Math.round(quantity * 10)) > 1e-6) {
         return setError(`Line ${n + 1}: enter a quantity above zero, with at most one decimal place.`);
       }
       if (!(unitCost >= 0)) return setError(`Line ${n + 1}: the unit cost cannot be negative.`);
-      received.push({ inventoryId: item.id, name: item.name, sku: item.sku, unit: item.unit, quantity, unitCostUSD: unitCost });
+      received.push({ inventoryId: item.id, name: item.name, sku: item.sku, unit: item.unit, quantity, unitCostUSD: unitCost, totalCostUSD: lineTotal(quantity, unitCost) });
     }
     const receipt: GoodsReceipt = {
       id: uid('GRN'),
@@ -67,7 +89,7 @@ export default function GoodsReceiving({ inventory, receipts, onReceive, registe
       receivedDate,
       notes: notes.trim(),
       items: received,
-      totalCostUSD: Math.round(received.reduce((s, l) => s + l.quantity * l.unitCostUSD, 0) * 100) / 100,
+      totalCostUSD: Math.round(received.reduce((s, l) => s + (l.totalCostUSD || 0), 0) * 100) / 100,
       receivedBy: '',
       timestamp: new Date().toISOString(),
     };
@@ -112,17 +134,20 @@ export default function GoodsReceiving({ inventory, receipts, onReceive, registe
             const item = inventory.find(i => i.id === l.inventoryId);
             return (
               <div key={l.key} className="grid grid-cols-12 gap-2 items-end bg-slate-50 border border-slate-200 rounded-lg p-2">
-                <label className={`${label} col-span-12 md:col-span-6`}>Item
+                <label className={`${label} col-span-12 md:col-span-4`}>Item
                   <select value={l.inventoryId} onChange={e => chooseItem(l.key, e.target.value)} aria-label={`Item ${n + 1}`} className={input}>
                     <option value="">Choose an inventory item…</option>
                     {items.map(i => <option key={i.id} value={i.id}>{i.name} ({i.sku}) - {i.stock} {i.unit} on hand</option>)}
                   </select>
                 </label>
                 <label className={`${label} col-span-5 md:col-span-2`}>Quantity{item ? ` (${item.unit})` : ''}
-                  <input type="number" inputMode="decimal" min="0" step="0.1" value={l.quantity} onChange={e => setLine(l.key, { quantity: e.target.value })} aria-label={`Quantity ${n + 1}`} className={input} />
+                  <input type="number" inputMode="decimal" min="0" step="0.1" value={l.quantity} onChange={e => setQuantity(l.key, e.target.value)} aria-label={`Quantity ${n + 1}`} className={input} />
                 </label>
-                <label className={`${label} col-span-5 md:col-span-3`}>Unit cost (USD)
-                  <input type="number" inputMode="decimal" min="0" step="0.01" value={l.unitCost} onChange={e => setLine(l.key, { unitCost: e.target.value })} aria-label={`Unit cost ${n + 1}`} className={input} />
+                <label className={`${label} col-span-5 md:col-span-2`}>Unit cost (USD)
+                  <input type="number" inputMode="decimal" min="0" step="any" value={l.unitCost} onChange={e => setUnitCost(l.key, e.target.value)} aria-label={`Unit cost ${n + 1}`} className={input} />
+                </label>
+                <label className={`${label} col-span-5 md:col-span-3`}>Total cost (USD)
+                  <input type="number" inputMode="decimal" min="0" step="0.01" value={l.total} onChange={e => setTotal(l.key, e.target.value)} aria-label={`Total cost ${n + 1}`} className={input} />
                 </label>
                 <button type="button" onClick={() => setLines(ls => ls.length > 1 ? ls.filter(x => x.key !== l.key) : [newLine()])} aria-label={`Remove line ${n + 1}`} className="col-span-2 md:col-span-1 justify-self-end p-2 text-slate-400 hover:text-red-600 cursor-pointer">
                   <Trash2 className="h-4 w-4" />
@@ -187,7 +212,7 @@ export default function GoodsReceiving({ inventory, receipts, onReceive, registe
                               <td className="py-1">{i.name}</td><td>{i.sku}</td>
                               <td className="text-right">{i.quantity} {i.unit}</td>
                               <td className="text-right">{money(i.unitCostUSD)}</td>
-                              <td className="text-right">{money(i.quantity * i.unitCostUSD)}</td>
+                              <td className="text-right">{money(i.totalCostUSD ?? i.quantity * i.unitCostUSD)}</td>
                             </tr>
                           ))}
                         </tbody>
