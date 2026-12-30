@@ -30,6 +30,7 @@ interface InventoryProps {
   onDeleteInventoryItem: (id: string) => void;
   onAddMessage: (msg: string) => void;
   posLinkedIds: Set<string>;
+  sellingPrices: Record<string, number[]>; // USD menu prices of the items sold from each stock item
   onImportInventory: (added: InventoryItem[], updated: InventoryItem[], fileName: string) => void;
 }
 
@@ -43,6 +44,13 @@ const DEPT_COLORS: Record<string, string> = {
   'Mini Island': 'border-t-emerald-500 from-emerald-50',
 };
 
+// One price, a range when several menu items sell from the same stock item, or a dash when none does
+const sellingPriceText = (prices?: number[]) => {
+  if (!prices?.length) return <span className="text-slate-400" title="Not on the menu">—</span>;
+  const lo = Math.min(...prices), hi = Math.max(...prices);
+  return lo === hi ? `$${lo.toFixed(2)}` : `$${lo.toFixed(2)} – $${hi.toFixed(2)}`;
+};
+
 export default function Inventory({ 
   inventory, 
   orders = [],
@@ -52,6 +60,7 @@ export default function Inventory({
   onDeleteInventoryItem,
   onAddMessage,
   posLinkedIds,
+  sellingPrices,
   onImportInventory
 }: InventoryProps) {
   // Deleting is permanent, so it asks first, and an item that a menu item sells from cannot be deleted
@@ -519,7 +528,7 @@ export default function Inventory({
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
                 <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Item</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">SKU</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Department</th>
-                <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Supplier</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Cost</th>
+                <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Supplier</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Cost</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Selling price</th>
                 <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Stock / Min</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Status</th>
                 {role !== 'Receptionist' && <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Quick audit</th>}
                 {canDelete && <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Delete</th>}
@@ -535,6 +544,7 @@ export default function Inventory({
                     <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{item.department}</td>
                     <td className="px-3 py-2 text-slate-600">{item.supplier}</td>
                     <td className="px-3 py-2 text-right text-slate-700">${item.unitCostUSD.toFixed(2)}</td>
+                    <td className="px-3 py-2 text-right text-slate-700 whitespace-nowrap">{sellingPriceText(sellingPrices[item.id])}</td>
                     <td className={`px-3 py-2 text-right font-bold whitespace-nowrap ${status === 'Healthy' ? 'text-slate-800' : 'text-red-600'}`}>{item.stock} / {item.minStockLevel} {item.unit}</td>
                     <td className="px-3 py-2">
                       <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded-lg border whitespace-nowrap ${status === 'Healthy' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' : status === 'Critical' ? 'bg-amber-50 text-amber-700 border-amber-100' : 'bg-red-50 text-red-700 border-red-100'}`}>{status}</span>

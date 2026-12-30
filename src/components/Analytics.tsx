@@ -329,7 +329,7 @@ export default function Analytics({
             <span className="text-xs font-bold text-slate-850">{posPerc}%</span>
           </div>
           <h3 className="text-lg font-bold text-slate-900">${rawSumPOS.toLocaleString()}</h3>
-          <p className="text-xs text-indigo-700">Steakhouse, Butcher, Espresso</p>
+          <p className="text-xs text-indigo-700">Steakhouse, Butcher, Cafe Bar</p>
         </div>
 
       </div>

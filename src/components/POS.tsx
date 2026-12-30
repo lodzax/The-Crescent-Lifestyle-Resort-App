@@ -591,7 +591,7 @@ export default function POS({ company,
             <div className="space-y-0.5">
               <span className="text-[11px] opacity-80 block font-bold text-slate-455">Terminal 02</span>
               <span className="font-bold text-xs tracking-tight flex items-center gap-1">
-                <Coffee className="h-3.5 w-3.5 text-amber-500" /> Espresso Bar
+                <Coffee className="h-3.5 w-3.5 text-amber-500" /> Cafe Bar
               </span>
             </div>
             {sessionBadge('Cafe')}

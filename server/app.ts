@@ -14,7 +14,7 @@ import { DEFAULT_COMPANY } from '../src/company';
 import { INITIAL_POS_ITEMS, currencyRates, isStockTracked } from '../src/data';
 import { billedIn } from '../src/invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from '../src/vat';
-import { ARRIVALS, TERMINALS, isStayPayment, normalVehicleReg, returnValue, returnableQuantity, saleAmounts, terminalForDepartment, terminalOf, vehicleRegProblem } from '../src/sales';
+import { ARRIVALS, TERMINALS, currentTerminalName, isStayPayment, normalVehicleReg, returnValue, returnableQuantity, saleAmounts, terminalForDepartment, terminalOf, vehicleRegProblem } from '../src/sales';
 
 interface SessionUser { id: string; name: string; email: string; role: OperationalRole; posTerminals: string[]; tokenHash: string }
 type Req = Request & { user: SessionUser };
@@ -46,8 +46,9 @@ const publicUser = (r: RowDataPacket) => ({
 
 // The terminals sent by the administrator, in the usual order and without repeats
 function chosenTerminals(input: unknown): string[] {
-  if (!Array.isArray(input) || input.some(t => !TERMINALS.includes(t))) throw new HttpError(400, 'Unknown terminal.');
-  return TERMINALS.filter(t => input.includes(t));
+  const names = Array.isArray(input) ? input.map(t => currentTerminalName(String(t))) : [];
+  if (!Array.isArray(input) || names.some(t => !TERMINALS.includes(t))) throw new HttpError(400, 'Unknown terminal.');
+  return TERMINALS.filter(t => names.includes(t));
 }
 
 function requireTerminal(user: SessionUser, terminal: string) {
@@ -137,7 +138,7 @@ function cashAmounts(input: any, message: string): Record<string, number> {
 }
 
 async function openPosSession(c: PoolConnection, user: SessionUser, body: any) {
-  const terminal = String(body?.terminal || '');
+  const terminal = currentTerminalName(String(body?.terminal || ''));
   if (!TERMINALS.includes(terminal)) throw new HttpError(400, 'Unknown terminal.');
   requireTerminal(user, terminal);
   const openingFloat = cashAmounts(body.openingFloat, 'Enter the opening cash for each currency (0 if none).');
@@ -443,6 +444,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     if (collection === 'goodsReceived') doc = await receiveGoods(c, user, doc);
     // A new sale cannot arrive already voided or returned, and records who rang it up
     if (collection === 'orders') {
+      if (doc.terminal) doc = { ...doc, terminal: currentTerminalName(doc.terminal) }; // a screen or offline outbox from before the rename
       await checkSaleSession(c, doc);
       requireTerminal(user, doc.terminal);
       doc = { ...withArrival(doc), voided: undefined, returns: undefined, soldBy: user.name };

@@ -370,7 +370,7 @@ export default function Billing({
                   >
                     <option value="Booking">Accommodation Suite</option>
                     <option value="POS Restaurant">POS Steakhouse</option>
-                    <option value="POS Cafe">POS Espresso</option>
+                    <option value="POS Cafe">POS Cafe Bar</option>
                     <option value="POS Butchery">POS Butcher</option>
                     <option value="POS Conferencing">POS Conference</option>
                     <option value="POS Entrance">POS Entrance Gate</option>

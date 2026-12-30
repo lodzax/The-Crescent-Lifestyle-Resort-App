@@ -200,21 +200,21 @@ minute a box asks **Still there?**: press **Stay signed in** to carry on, or **S
 **Goal:** the trainee can open a till, sell in any currency, print a receipt, charge a meal to a room, take payment for
 a stay, sell entrance tickets to walk-in and drive-in visitors, and close the till with a correct count.
 
-The resort has nine POS terminals: **Dining Room, Espresso Bar, The Butchery, Conferences, Suite Room Rate, Entrance
+The resort has nine POS terminals: **Dining Room, Cafe Bar, The Butchery, Conferences, Suite Room Rate, Entrance
 Gate, Pool, Boma and Mini Island.** Cashiers and Receptionists see only the terminals they have been given.
 
 ### 2.1 Open a till session
 
 Every shift starts by opening a session on the terminal, with the cash already in the drawer (the float).
 
-1. Go to **Point of Sale** and pick the terminal at the top (for example **Espresso Bar**).
+1. Go to **Point of Sale** and pick the terminal at the top (for example **Cafe Bar**).
 2. Count the drawer and type the opening cash for each currency (**Opening cash (USD)**, **(ZAR)**, **(BWP)**). Leave
    a currency blank if there is none.
 3. Press **Open POS session**.
 
 ![Open a POS session](images/pos-open-session.png)
 
-The bar above the menu now reads *Espresso Bar session opened by ...*. Nothing can be sold on a closed terminal.
+The bar above the menu now reads *Cafe Bar session opened by ...*. Nothing can be sold on a closed terminal.
 
 ![An open terminal](images/pos-terminal.png)
 
@@ -792,14 +792,14 @@ Swap the names for your own sample guests and stock.
 | # | Who | Task | Check |
 |---|---|---|---|
 | 1 | Receptionist | Book Suite 105 for three nights from today for a sample guest, $480 in USD. Book a restaurant table for tonight. | Both bookings show **Confirmed** on the Dashboard. |
-| 2 | Cashier | Open the Espresso Bar with a float of $100 and P200. Sell two coffees and a croissant for cash in USD, giving change. Print the receipt. | The receipt shows the right change and *Served by* the cashier. |
+| 2 | Cashier | Open the Cafe Bar with a float of $100 and P200. Sell two coffees and a croissant for cash in USD, giving change. Print the receipt. | The receipt shows the right change and *Served by* the cashier. |
 | 3 | Cashier | Sell a croissant for Pula cash. Sell another order by card. | Change is shown in Pula. |
 | 4 | Cashier (gate) | Open the Entrance Gate. Sell tickets to a family walking in, for cash with change, and to a car of visitors driving in, by card with its registration number. | The drive-in receipt shows **Drive-in** and the registration number; the walk-in receipt shows **Walk-in** and no registration number. |
 | 5 | Receptionist | On the Dining Room, charge a dinner with a cooking note to the Suite 105 guest. Ring up a table order paid by card. | The charge is on the guest's folio. |
 | 6 | Chef | Start preparing the room-service order, mark it ready, then collected. Pause and resume the table order. | Each order moves to the right column. |
 | 7 | Chef | Receive a delivery of two low items with a delivery note number. | Stock goes up; the low stock count falls. |
 | 8 | Manager | Take one drink back from the table order (not back into stock) and void the card sale with a reason. | Both show in Sales, Transactions and Audit Logs. |
-| 9 | Cashier | Close the Espresso Bar. Count the drawer and enter one currency $2.50 short, with a note. | The Z-report shows the void and **Short -2.50**. |
+| 9 | Cashier | Close the Cafe Bar. Count the drawer and enter one currency $2.50 short, with a note. | The Z-report shows the void and **Short -2.50**. |
 | 10 | Finance | Settle the Suite 105 guest's invoice by card. Run today's Sales Report and Z-Report Summary. | The folio shows **Fully paid**; the report totals match the Z-reports. |
 | 11 | Receptionist | Prepare a conference quotation with two lines and deposit terms, and download the PDF. Mark it **Sent**. | The quotation has a number and the PDF opens. |
 | 12 | Admin | Handle a password reset request and suspend a leaver's practice account. | The user cannot sign in while suspended. |

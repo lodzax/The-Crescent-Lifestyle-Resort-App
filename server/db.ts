@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import mysql, { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import mysql, { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { INITIAL_INVENTORY, INITIAL_POS_ITEMS } from '../src/data';
 
 export interface DbConfig { host: string; port: number; user: string; password: string; database: string }
@@ -86,6 +86,22 @@ async function addMissingColumns(pool: Pool) {
   }
 }
 
+// A terminal's name is stored on staff accounts, sessions and sales, so renaming one rewrites them.
+// Audit history keeps the name as it was at the time. Safe to run on every start.
+const RENAMED_TERMINALS: [string, string][] = [['Espresso Bar', 'Cafe Bar']];
+
+async function renameTerminals(pool: Pool) {
+  let changed = 0;
+  for (const [from, to] of RENAMED_TERMINALS) {
+    const [users] = await pool.query<ResultSetHeader>('UPDATE users SET pos_terminals = REPLACE(pos_terminals, ?, ?) WHERE pos_terminals LIKE ?', [`"${from}"`, `"${to}"`, `%"${from}"%`]);
+    const [recs] = await pool.query<ResultSetHeader>(
+      "UPDATE records SET data = REPLACE(data, ?, ?), version = version + 1 WHERE collection IN ('orders', 'posSessions') AND data LIKE ?",
+      [`"terminal":"${from}"`, `"terminal":"${to}"`, `%"terminal":"${from}"%`]);
+    changed += users.affectedRows + recs.affectedRows;
+  }
+  if (changed) await pool.query("UPDATE meta SET v = v + 1 WHERE k = 'rev'"); // open screens reload
+}
+
 // MySQL 8 sends its public key to protect the password at sign-in, which mysql2 refuses to accept on an
 // unencrypted connection unless told to. Allowed only when the database is on this same computer.
 export const createPool = (db: DbConfig): Pool =>
@@ -128,6 +144,7 @@ export const insertRecord = (c: PoolConnection | Pool, collection: Collection, d
 export async function initSchema(pool: Pool) {
   for (const sql of SCHEMA) await pool.query(sql);
   await addMissingColumns(pool);
+  await renameTerminals(pool);
   const [rows] = await pool.query<RowDataPacket[]>("SELECT v FROM meta WHERE k = 'rev'");
   if (rows.length > 0) return;
   const c = await pool.getConnection();

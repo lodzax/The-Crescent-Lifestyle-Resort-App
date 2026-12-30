@@ -1,4 +1,4 @@
-// Step 04: Point of Sale. The Cashier sells at the Espresso Bar; the Receptionist charges dinner to a room,
+// Step 04: Point of Sale. The Cashier sells at the Cafe Bar; the Receptionist charges dinner to a room,
 // sells a table order and takes a stay payment at the Suite Room Rate terminal.
 const { login, logout, tab, shot, mark, unmark, step } = require('./lib.cjs');
 
@@ -19,7 +19,7 @@ async function openSession(page, floats) {
 
 step('04 point of sale', async (page, c) => {
 
-  // ---- Cashier at the Espresso Bar ----
+  // ---- Cashier at the Cafe Bar ----
   await login(page, 'kagiso.sithole@crescent.example', c.STAFF_PASSWORD);
   await tab(page, 'Point of Sale');
   await openSession(page, { USD: '100', BWP: '200' });

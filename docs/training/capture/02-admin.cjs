@@ -44,7 +44,7 @@ step('02 admin', async (page, c) => {
   await page.getByPlaceholder(/Min \d+ characters/).first().fill(c.STAFF_PASSWORD);
   await page.getByLabel('Role').selectOption('Cashier');
   await page.waitForTimeout(300);
-  await page.locator('form').getByLabel('Espresso Bar').check();
+  await page.locator('form').getByLabel('Cafe Bar').check();
   await mark(page.getByRole('button', { name: 'Create user' }));
   await shot(page, 'add-user');
   await unmark(page);

@@ -129,6 +129,12 @@ export default function App() {
   const liveOrders = useMemo(() => netOrders(orders), [orders]);
   // Daily revenue trend derived from real orders, bookings and paid invoices
   const revenueTrend = useMemo(() => computeRevenueTrend(liveOrders, bookings, invoices), [liveOrders, bookings, invoices]);
+  // What the menu sells each stock item for
+  const sellingPrices = useMemo(() => {
+    const prices: Record<string, number[]> = {};
+    for (const i of posItems) (prices[i.stockId || `INV-${i.id}`] ||= []).push(i.priceUSD);
+    return prices;
+  }, [posItems]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [company, setCompany] = useState<CompanySettings>(DEFAULT_COMPANY);
@@ -1175,6 +1181,7 @@ export default function App() {
                     onAddInventoryItem={handleAddInventoryItem}
                     onDeleteInventoryItem={handleDeleteInventoryItem}
                     posLinkedIds={new Set(posItems.map(i => i.stockId || ''))}
+                    sellingPrices={sellingPrices}
                     onImportInventory={handleImportInventory}
                     onAddMessage={appendLog}
                   />

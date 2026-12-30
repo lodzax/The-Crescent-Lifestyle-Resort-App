@@ -86,7 +86,7 @@ step('08 close and finance', async (page, c) => {
   await shot(page, 'billing-compile');
   await logout(page);
 
-  // ---- Cashier closes the Espresso Bar session (a small shortage, to show a cash difference) ----
+  // ---- Cashier closes the Cafe Bar session (a small shortage, to show a cash difference) ----
   await login(page, 'kagiso.sithole@crescent.example', c.STAFF_PASSWORD);
   await tab(page, 'Point of Sale');
   await closeSession(page, { USD: '130', ZAR: '0', BWP: '431.20' }, 'Short $2.50, reported to the duty manager', 'pos-close-session');
