@@ -14,11 +14,15 @@ import {
   X,
   RefreshCw,
   FolderOpen,
-  Trash2
+  Trash2,
+  Eye,
+  Pencil,
+  Tags
 } from 'lucide-react';
-import { InventoryItem, InventoryDepartment, OperationalRole, POSOrder } from '../types';
+import { InventoryItem, InventoryDepartment, OperationalRole, POSOrder, StockIssue } from '../types';
 import { uid } from '../utils';
-import { canDeleteInventory } from '../permissions';
+import { canDeleteInventory, canEditInventory } from '../permissions';
+import { PriceChange, issuedHistoryOf, newSellingPrice } from '../stockIssues';
 import InventoryImport from './InventoryImport';
 
 interface InventoryProps {
@@ -32,6 +36,9 @@ interface InventoryProps {
   posLinkedIds: Set<string>;
   sellingPrices: Record<string, number[]>; // USD menu prices of the items sold from each stock item
   onImportInventory: (added: InventoryItem[], updated: InventoryItem[], fileName: string) => void;
+  issues: StockIssue[];
+  onUpdateInventoryItem: (item: InventoryItem, sellingPrice: number | null) => void;
+  onChangeSellingPrices: (ids: string[], change: PriceChange) => void;
 }
 
 const DEPT_COLORS: Record<string, string> = {
@@ -44,12 +51,42 @@ const DEPT_COLORS: Record<string, string> = {
   'Mini Island': 'border-t-emerald-500 from-emerald-50',
 };
 
+const field = 'w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-400 bg-white';
+const fieldLabel = 'text-xs font-bold text-slate-600 block space-y-1';
+const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// A dialog that closes with Escape or a click outside, and puts the focus inside when it opens
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLElement>('input, select, button')?.focus();
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('keydown', key); before?.focus?.(); };
+  }, []);
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center overflow-y-auto p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className="bg-white rounded-xl shadow-xl w-full max-w-2xl my-8 p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900">{title}</h3>
+          <button type="button" onClick={onClose} aria-label="Close" className="p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"><X className="h-4 w-4" /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 // One price, a range when several menu items sell from the same stock item, or a dash when none does
 const sellingPriceText = (prices?: number[]) => {
   if (!prices?.length) return <span className="text-slate-400" title="Not on the menu">—</span>;
   const lo = Math.min(...prices), hi = Math.max(...prices);
   return lo === hi ? `$${lo.toFixed(2)}` : `$${lo.toFixed(2)} – $${hi.toFixed(2)}`;
 };
+
+const actionButton = 'text-[11px] font-bold inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer';
+const when = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
 export default function Inventory({ 
   inventory, 
@@ -61,7 +98,10 @@ export default function Inventory({
   onAddMessage,
   posLinkedIds,
   sellingPrices,
-  onImportInventory
+  onImportInventory,
+  issues,
+  onUpdateInventoryItem,
+  onChangeSellingPrices
 }: InventoryProps) {
   // Deleting is permanent, so it asks first, and an item that a menu item sells from cannot be deleted
   const canDelete = canDeleteInventory(role);
@@ -81,7 +121,7 @@ export default function Inventory({
         }}
         className="text-[11px] font-bold inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
       >
-        <Trash2 className="h-3 w-3" /> Delete
+        <Trash2 className="h-3 w-3" /> <span className="hidden 2xl:inline">Delete</span>
       </button>
     );
   };
@@ -229,11 +269,27 @@ export default function Inventory({
   const [cost, setCost] = useState('');
   const [supplier, setSupplier] = useState('');
 
+  const canEdit = canEditInventory(role);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [viewing, setViewing] = useState<InventoryItem | null>(null);
+  const [editing, setEditing] = useState<InventoryItem | null>(null);
+  const [bulkMode, setBulkMode] = useState<PriceChange['mode']>('set');
+  const [bulkValue, setBulkValue] = useState('');
+  const [bulkError, setBulkError] = useState('');
+  const [sellingPrice, setSellingPrice] = useState('');
+
+  // What an item sells for: the menu price where a menu item sells from it, else its own list price
+  const priceOf = (item: InventoryItem): number[] => sellingPrices[item.id]?.length ? sellingPrices[item.id] : item.sellingPriceUSD !== undefined ? [item.sellingPriceUSD] : [];
+
   // Handle addition
   const handleAddNewItem = (e: React.FormEvent) => {
     e.preventDefault();
     if (!itemName || !sku || !initialStock || !minStock || !cost) {
       alert("Please complete all required fields.");
+      return;
+    }
+    if (sellingPrice !== '' && !(parseFloat(sellingPrice) >= 0)) {
+      alert("The selling price cannot be negative.");
       return;
     }
 
@@ -247,6 +303,7 @@ export default function Inventory({
       unit,
       unitCostUSD: parseFloat(cost),
       supplier: supplier || 'General Approved Wholesaler',
+      ...(sellingPrice !== '' ? { sellingPriceUSD: parseFloat(sellingPrice) } : {}),
       lastUpdated: new Date().toISOString()
     };
 
@@ -260,6 +317,7 @@ export default function Inventory({
     setMinStock('');
     setUnit('kgs');
     setCost('');
+    setSellingPrice('');
     setSupplier('');
     setShowAddForm(false);
   };
@@ -290,6 +348,26 @@ export default function Inventory({
   });
 
   const pg = usePagination(filteredItems, [activeTab, supplierFilter, stockStatusFilter, searchTerm].join('|'), 'crescent_pagesize_inventory');
+  const pageIds = pg.pageItems.map(i => i.id);
+  const allOnPage = pageIds.length > 0 && pageIds.every(id => selected.includes(id));
+  const someOnPage = pageIds.some(id => selected.includes(id));
+  const selectedItems = inventory.filter(i => selected.includes(i.id));
+
+  const applyBulk = (e: React.FormEvent) => {
+    e.preventDefault();
+    const value = Number(bulkValue);
+    if (bulkValue === '' || !(value >= 0)) return setBulkError('Enter an amount of zero or more.');
+    if (bulkMode === 'decrease' && value > 100) return setBulkError('A decrease cannot be more than 100%.');
+    const change: PriceChange = { mode: bulkMode, value };
+    const withPrice = selectedItems.filter(i => bulkMode === 'set' || priceOf(i).length > 0);
+    if (withPrice.length === 0) return setBulkError('None of the selected items has a selling price to change by a percentage.');
+    const skipped = selectedItems.length - withPrice.length;
+    const what = bulkMode === 'set' ? `set to ${usd(value)}` : `${bulkMode === 'increase' ? 'increased' : 'decreased'} by ${value}%`;
+    if (!window.confirm(`Selling price ${what} for ${withPrice.length} item(s)?${skipped ? ` ${skipped} item(s) without a price are left as they are.` : ''} Menu prices of linked items change too.`)) return;
+    onChangeSellingPrices(withPrice.map(i => i.id), change);
+    onAddMessage(`Selling price ${what} for ${withPrice.length} inventory item(s).`);
+    setSelected([]); setBulkValue(''); setBulkError('');
+  };
 
   return (
     <div className="space-y-4">
@@ -433,6 +511,21 @@ export default function Inventory({
                 required
               />
             </div>
+
+            {/* Selling price USD */}
+            <div className="space-y-1">
+              <label htmlFor="new-selling-price" className="text-xs font-bold text-slate-500 block">Selling Price (USD)</label>
+              <input
+                id="new-selling-price"
+                type="number"
+                min="0"
+                step="0.01"
+                value={sellingPrice}
+                onChange={e => setSellingPrice(e.target.value)}
+                placeholder="optional, e.g. 35.00"
+                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-205 focus:outline-none bg-slate-50/50"
+              />
+            </div>
           </div>
 
           <div className="space-y-1">
@@ -473,7 +566,7 @@ export default function Inventory({
               type="text"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              placeholder="Search item, SKU, supplier..."
+              placeholder="Search item, SKU, supplier..." aria-label="Search inventory"
               className="w-full text-sm pl-9 pr-8 py-2 rounded-lg border border-slate-200 bg-gradient-to-r from-emerald-50/60 to-white focus:outline-none focus:ring-2 focus:ring-emerald-300"
             />
             {searchTerm && (
@@ -515,6 +608,26 @@ export default function Inventory({
         </div>
       </div>
 
+      {/* Bulk actions on the items ticked in the table */}
+      {canEdit && viewMode === 'list' && selected.length > 0 && (
+        <form onSubmit={applyBulk} aria-label="Bulk selling price" className="bg-brand-50 border border-brand-200 rounded-xl p-3 flex flex-wrap items-end gap-3">
+          <div className="text-xs font-bold text-brand-900 flex items-center gap-1.5 self-center"><Tags className="h-4 w-4" /> {selected.length} item{selected.length === 1 ? '' : 's'} selected</div>
+          <label className={fieldLabel}>Change selling price
+            <select value={bulkMode} onChange={e => { setBulkMode(e.target.value as PriceChange['mode']); setBulkError(''); }} className={field}>
+              <option value="set">Set to a price (USD)</option>
+              <option value="increase">Increase by a percentage</option>
+              <option value="decrease">Decrease by a percentage</option>
+            </select>
+          </label>
+          <label className={fieldLabel}>{bulkMode === 'set' ? 'New price (USD)' : 'Percentage (%)'}
+            <input type="number" min="0" step="0.01" value={bulkValue} onChange={e => { setBulkValue(e.target.value); setBulkError(''); }} className={`${field} w-32`} />
+          </label>
+          <button type="submit" className="text-xs font-bold px-3 py-1.5 rounded-lg bg-brand-800 hover:bg-brand-900 text-gold-100 cursor-pointer">Apply to selected</button>
+          <button type="button" onClick={() => { setSelected([]); setBulkError(''); }} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer">Clear selection</button>
+          {bulkError && <p role="alert" className="text-xs text-rose-600 w-full">{bulkError}</p>}
+        </form>
+      )}
+
       {/* Grid of stock items */}
       {filteredItems.length === 0 ? (
         <div className="bg-white py-12 text-center border rounded-lg border-dashed border-slate-205 text-slate-400 animate-fade-in">
@@ -527,11 +640,17 @@ export default function Inventory({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
+                {canEdit && (
+                  <th className="px-3 py-2 w-8">
+                    <input type="checkbox" aria-label="Select all items on this page" checked={allOnPage} ref={el => { if (el) el.indeterminate = someOnPage && !allOnPage; }}
+                      onChange={() => setSelected(sel => allOnPage ? sel.filter(id => !pageIds.includes(id)) : Array.from(new Set([...sel, ...pageIds])))} className="cursor-pointer" />
+                  </th>
+                )}
                 <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Item</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">SKU</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Department</th>
                 <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Supplier</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Cost</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Selling price</th>
                 <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Stock / Min</th><th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">Status</th>
                 {role !== 'Receptionist' && <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Quick audit</th>}
-                {canDelete && <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Delete</th>}
+                <th className="px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -539,12 +658,18 @@ export default function Inventory({
                 const status = stockStatus(item);
                 return (
                   <tr key={item.id} className={status === 'Healthy' ? 'hover:bg-slate-50' : 'bg-rose-50/50 hover:bg-rose-50'}>
+                    {canEdit && (
+                      <td className="px-3 py-2">
+                        <input type="checkbox" aria-label={`Select ${item.name}`} checked={selected.includes(item.id)}
+                          onChange={() => setSelected(sel => sel.includes(item.id) ? sel.filter(id => id !== item.id) : [...sel, item.id])} className="cursor-pointer" />
+                      </td>
+                    )}
                     <td className="px-3 py-2 font-bold text-slate-900">{item.name}</td>
                     <td className="px-3 py-2 text-slate-500 select-all whitespace-nowrap">{item.sku}</td>
                     <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{item.department}</td>
                     <td className="px-3 py-2 text-slate-600">{item.supplier}</td>
                     <td className="px-3 py-2 text-right text-slate-700">${item.unitCostUSD.toFixed(2)}</td>
-                    <td className="px-3 py-2 text-right text-slate-700 whitespace-nowrap">{sellingPriceText(sellingPrices[item.id])}</td>
+                    <td className="px-3 py-2 text-right text-slate-700 whitespace-nowrap">{sellingPriceText(priceOf(item))}</td>
                     <td className={`px-3 py-2 text-right font-bold whitespace-nowrap ${status === 'Healthy' ? 'text-slate-800' : 'text-red-600'}`}>{item.stock} / {item.minStockLevel} {item.unit}</td>
                     <td className="px-3 py-2">
                       <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded-lg border whitespace-nowrap ${status === 'Healthy' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' : status === 'Critical' ? 'bg-amber-50 text-amber-700 border-amber-100' : 'bg-red-50 text-red-700 border-red-100'}`}>{status}</span>
@@ -561,7 +686,13 @@ export default function Inventory({
                         >+5</button>
                       </td>
                     )}
-                    {canDelete && <td className="px-3 py-2 text-right">{deleteButton(item)}</td>}
+                    <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <div className="inline-flex gap-1">
+                        <button type="button" onClick={() => setViewing(item)} aria-label={`View ${item.name}`} title={`View ${item.name}`} className={actionButton}><Eye className="h-3 w-3" /> <span className="hidden 2xl:inline">View</span></button>
+                        {canEdit && <button type="button" onClick={() => setEditing(item)} aria-label={`Update ${item.name}`} title={`Update ${item.name}`} className={actionButton}><Pencil className="h-3 w-3" /> <span className="hidden 2xl:inline">Update</span></button>}
+                        {canDelete && deleteButton(item)}
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
@@ -889,6 +1020,118 @@ export default function Inventory({
         </div>
       )}
 
+
+      {viewing && (() => {
+        const item = inventory.find(i => i.id === viewing.id) || viewing;
+        const prices = priceOf(item);
+        const history = issuedHistoryOf(issues, item);
+        const status = stockStatus(item);
+        const use = usageStats[item.id];
+        const margin = prices.length === 1 && prices[0] > 0 ? Math.round((1 - item.unitCostUSD / prices[0]) * 100) : null;
+        return (
+          <Modal title={`Inventory item: ${item.name}`} onClose={() => setViewing(null)}>
+            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3 text-xs">
+              {([
+                ['SKU', item.sku], ['Department', item.department], ['Supplier', item.supplier],
+                ['In stock', `${item.stock} ${item.unit}`], ['Alert level', `${item.minStockLevel} ${item.unit}`], ['Status', status],
+                ['Cost price', usd(item.unitCostUSD)], ['Selling price', prices.length ? sellingPriceText(prices) : 'Not set'],
+                ['Margin', margin === null ? '—' : `${margin}%`], ['Stock value (at cost)', usd(item.stock * item.unitCostUSD)],
+                ['Sold at the tills', `${use?.totalQty || 0} ${item.unit}`], ['Last updated', when(item.lastUpdated)],
+              ] as [string, React.ReactNode][]).map(([k, v]) => (
+                <div key={k}><dt className="text-slate-400 font-semibold">{k}</dt><dd className="font-bold text-slate-900">{v}</dd></div>
+              ))}
+            </dl>
+            <div>
+              <h4 className="text-xs font-bold text-slate-900 mb-1">Issued to the Kitchen and Cafe Bar</h4>
+              {history.length === 0 ? <p className="text-xs text-slate-400">Nothing has been issued yet.</p> : (
+                <div className="overflow-x-auto max-h-56">
+                  <table className="w-full text-xs text-left">
+                    <caption className="sr-only">Issues of {item.name}</caption>
+                    <thead className="text-slate-400"><tr><th scope="col" className="py-1">Issue</th><th scope="col">Date</th><th scope="col">To</th><th scope="col" className="text-right">Issued</th><th scope="col" className="text-right">Returned</th><th scope="col" className="text-right">Wasted</th><th scope="col">Status</th></tr></thead>
+                    <tbody>
+                      {history.slice(0, 20).map(({ issue, line }) => (
+                        <tr key={issue.id} className="border-t border-slate-100">
+                          <td className="py-1 font-semibold">{issue.issueNumber}</td><td>{issue.date}</td><td>{issue.destination}</td>
+                          <td className="text-right">{line.quantity} {line.unit}</td><td className="text-right">{issue.status === 'Closed' ? line.returned : '—'}</td><td className="text-right">{issue.status === 'Closed' ? line.wasted : '—'}</td><td>{issue.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              {canEdit && <button type="button" onClick={() => { setViewing(null); setEditing(item); }} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">Update this item</button>}
+              <button type="button" onClick={() => setViewing(null)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-brand-800 text-gold-100 cursor-pointer">Close</button>
+            </div>
+          </Modal>
+        );
+      })()}
+
+      {editing && (
+        <Modal title={`Update ${editing.name}`} onClose={() => setEditing(null)}>
+          <EditItemForm
+            item={editing}
+            currentPrice={priceOf(editing)[0]}
+            onMenu={posLinkedIds.has(editing.id)}
+            onCancel={() => setEditing(null)}
+            onSave={(item, price) => { onUpdateInventoryItem(item, price); onAddMessage(`Updated ${item.name} (SKU ${item.sku}).`); setEditing(null); }}
+          />
+        </Modal>
+      )}
+
     </div>
+  );
+}
+
+function EditItemForm({ item, currentPrice, onMenu, onCancel, onSave }: {
+  item: InventoryItem; currentPrice?: number; onMenu: boolean; onCancel: () => void; onSave: (item: InventoryItem, sellingPrice: number | null) => void;
+}) {
+  const [f, setF] = useState({
+    name: item.name, sku: item.sku, department: item.department, supplier: item.supplier, unit: item.unit,
+    cost: String(item.unitCostUSD), price: currentPrice === undefined ? '' : String(currentPrice), min: String(item.minStockLevel),
+  });
+  const [error, setError] = useState('');
+  const set = (patch: Partial<typeof f>) => { setF(v => ({ ...v, ...patch })); setError(''); };
+  const DEPTS: InventoryDepartment[] = ['Restaurant', 'Cafe', 'Butchery', 'Conferencing', 'Pool', 'Boma', 'Mini Island', 'General Housekeeping'];
+  const UNITS = Array.from(new Set(['kgs', 'liters', 'bottles', 'boxes', 'cases', item.unit]));
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!f.name.trim() || !f.sku.trim()) return setError('Enter the name and the SKU.');
+    if (!(Number(f.cost) >= 0) || f.cost === '') return setError('Enter the cost price.');
+    if (f.price !== '' && !(Number(f.price) >= 0)) return setError('The selling price cannot be negative.');
+    if (!(Number(f.min) >= 0) || f.min === '') return setError('Enter the alert level.');
+    const next: InventoryItem = {
+      ...item, name: f.name.trim(), sku: f.sku.trim().toUpperCase(), department: f.department, supplier: f.supplier.trim() || item.supplier,
+      unit: f.unit, unitCostUSD: Number(f.cost), minStockLevel: Number(f.min),
+      sellingPriceUSD: f.price === '' ? undefined : Number(f.price), lastUpdated: new Date().toISOString(),
+    };
+    onSave(next, f.price === '' ? null : Number(f.price));
+  };
+
+  return (
+    <form onSubmit={submit} aria-label="Update inventory item" className="space-y-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <label className={fieldLabel}>Name<input value={f.name} maxLength={160} onChange={e => set({ name: e.target.value })} className={field} /></label>
+        <label className={fieldLabel}>SKU<input value={f.sku} maxLength={60} onChange={e => set({ sku: e.target.value })} className={field} /></label>
+        <label className={fieldLabel}>Department
+          <select value={f.department} onChange={e => set({ department: e.target.value as InventoryDepartment })} className={field}>{DEPTS.map(d => <option key={d} value={d}>{d}</option>)}</select>
+        </label>
+        <label className={fieldLabel}>Supplier<input value={f.supplier} maxLength={120} onChange={e => set({ supplier: e.target.value })} className={field} /></label>
+        <label className={fieldLabel}>Unit
+          <select value={f.unit} onChange={e => set({ unit: e.target.value })} className={field}>{UNITS.map(u => <option key={u} value={u}>{u}</option>)}</select>
+        </label>
+        <label className={fieldLabel}>Alert level<input type="number" min="0" step="0.1" value={f.min} onChange={e => set({ min: e.target.value })} className={field} /></label>
+        <label className={fieldLabel}>Cost price (USD)<input type="number" min="0" step="0.01" value={f.cost} onChange={e => set({ cost: e.target.value })} className={field} /></label>
+        <label className={fieldLabel}>Selling price (USD)<input type="number" min="0" step="0.01" value={f.price} onChange={e => set({ price: e.target.value })} className={field} /></label>
+        <p className="text-[11px] text-slate-500 self-end pb-2">{onMenu ? 'A menu item sells from this stock item: its menu price changes too.' : 'Not on the menu yet, so this is the list price only.'} Stock is changed by receiving, issuing or the quick audit buttons.</p>
+      </div>
+      {error && <p role="alert" className="text-xs text-rose-600">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onCancel} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">Cancel</button>
+        <button type="submit" className="text-xs font-bold px-4 py-1.5 rounded-lg bg-brand-800 hover:bg-brand-900 text-gold-100 cursor-pointer">Save changes</button>
+      </div>
+    </form>
   );
 }

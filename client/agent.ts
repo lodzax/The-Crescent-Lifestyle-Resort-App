@@ -25,7 +25,7 @@ interface Snapshot { rev: string; me: string; users: any[]; resetRequests: any[]
 interface KnownUser { userId: string; name: string; role: string; status: string; posTerminals: string[]; salt: string; hash: string; lastOnlineAt: number }
 
 const VERSION = process.env.CRESCENT_CLIENT_VERSION || 'dev';
-const NEWEST_FIRST = ['bookings', 'inventory', 'orders', 'staff', 'invoices', 'notifications', 'audits', 'goodsReceived', 'quotations', 'expenses'];
+const NEWEST_FIRST = ['bookings', 'inventory', 'orders', 'staff', 'invoices', 'notifications', 'audits', 'goodsReceived', 'quotations', 'expenses', 'stockIssues'];
 const DOWN = [502, 503, 504, 530]; // what a proxy or tunnel in front of a stopped server answers
 const LOCK_MS = 30_000;
 
@@ -194,6 +194,8 @@ function checkOfflineOps(userId: string, ops: Op[], snap: Snapshot): { status: n
       if (!stockOnly || d.stock > b.stock) return refusal('Changing stock');
     } else if ((op.collection === 'audits' || op.collection === 'notifications') && op.type === 'insert') {
       // allowed
+    } else if (op.collection === 'stockIssues') {
+      return refusal('Issuing stock');
     } else if (op.collection === 'expenses') {
       return refusal('Capturing or changing an expense');
     } else if (op.collection === 'invoices' || op.collection === 'bookings') {

@@ -51,8 +51,32 @@ export interface InventoryItem {
   minStockLevel: number; // Alerts triggered below this
   unit: string; // e.g., kgs, liters, bottles, boxes
   unitCostUSD: number;
+  sellingPriceUSD?: number; // list price; when a menu item sells from this stock item, the menu price is the one used
   supplier: string;
   lastUpdated: string;
+}
+
+export type IssueDestination = 'Kitchen' | 'Cafe Bar';
+export type IssuePurpose = 'Meal production' | 'Beverage production' | 'Other';
+
+// Stock taken from the store to the Kitchen or Cafe Bar to make meals and drinks. The server moves the stock.
+// Closing an issue records what came back and what was wasted; the rest counts as used.
+export interface StockIssue {
+  id: string;
+  issueNumber: string; // assigned by the server
+  date: string; // yyyy-mm-dd
+  destination: IssueDestination;
+  purpose: IssuePurpose;
+  collectedBy: string; // who took the stock
+  notes: string;
+  items: { inventoryId: string; name: string; sku: string; unit: string; quantity: number; unitCostUSD: number; returned: number; wasted: number }[];
+  totalCostUSD: number;
+  status: 'Open' | 'Closed';
+  issuedBy: string; // set by the server
+  timestamp: string;
+  closedAt?: string;
+  closedBy?: string;
+  closeNotes?: string;
 }
 
 // A delivery taken into stock. Kept as history: it is never edited.

@@ -33,7 +33,7 @@ import { motion, AnimatePresence } from 'motion/react';
 // Import Types
 import { 
   GuestBooking, 
-  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, 
+  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, StockIssue, 
   POSItem, 
   POSOrder, 
   StaffSchedule, 
@@ -73,6 +73,8 @@ import { CompanySettings, DEFAULT_COMPANY } from './company';
 import GoodsReceiving from './components/GoodsReceiving';
 import Quotations from './components/Quotations';
 import Expenses from './components/Expenses';
+import StockIssuing from './components/StockIssuing';
+import { PriceChange, newSellingPrice } from './stockIssues';
 import Sales from './components/Sales';
 import Transactions from './components/Transactions';
 import ZReports from './components/ZReports';
@@ -85,13 +87,13 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', expenses: 'Expenses', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', expenses: 'Expenses', issuing: 'Stock Issuing', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
 const COLLECTION_FOR: Record<string, Collection> = {
   crescent_bookings: 'bookings', crescent_inventory: 'inventory', crescent_pos_items: 'posItems', crescent_orders: 'orders',
-  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations', crescent_expenses: 'expenses',
+  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations', crescent_expenses: 'expenses', crescent_stock_issues: 'stockIssues',
 };
 const POLL_MS = 3000;
 const TIMEOUT_NOTICE = 'You were signed out because of inactivity. Please sign in again.';
@@ -123,6 +125,7 @@ export default function App() {
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [stockIssues, setStockIssues] = useState<StockIssue[]>([]);
   const [posSessions, setPosSessions] = useState<PosSession[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
   // Sales less voids and returns
@@ -163,6 +166,7 @@ export default function App() {
     setCompany({ ...DEFAULT_COMPANY, ...c.settings[0] });
     setGoodsReceipts(c.goodsReceived);
     setQuotations(c.quotations);
+    setStockIssues(c.stockIssues || []);
     setExpenses(c.expenses || []); // a copy saved by an older version of the app has none
     setPosSessions(c.posSessions);
     setUsers(s.users);
@@ -345,6 +349,48 @@ export default function App() {
     persistState('crescent_quotations', updated);
     const action = !existing ? 'Create Quotation' : existing.status !== quote.status ? 'Quotation Status' : 'Update Quotation';
     appendAuditRecord(action, 'Finance', `${quote.quoteNumber || 'New quotation'} for ${quote.customerName}: USD ${quote.totalUSD.toFixed(2)}, ${quote.status}`);
+  };
+
+  // The server takes the stock off the shelf, numbers the issue and writes the audit entry; the new levels arrive when it confirms
+  const handleIssueStock = (issue: StockIssue) => {
+    setStockIssues(prev => [issue, ...prev]);
+    syncRef.current?.add('stockIssues', issue);
+  };
+  const handleCloseIssue = (issue: StockIssue) => {
+    const closed: StockIssue = { ...issue, status: 'Closed' };
+    setStockIssues(prev => prev.map(i => i.id === issue.id ? closed : i));
+    syncRef.current?.save('stockIssues', stockIssues.map(i => i.id === issue.id ? closed : i));
+  };
+
+  // One stock item's details and selling price. A menu item that sells from it takes the new price too.
+  const handleUpdateInventoryItem = (item: InventoryItem, sellingPrice: number | null) => {
+    const updated = inventory.map(i => i.id === item.id ? item : i);
+    setInventory(updated);
+    persistState('crescent_inventory', updated);
+    if (sellingPrice !== null) {
+      const menu = posItems.map(m => (m.stockId || `INV-${m.id}`) === item.id ? { ...m, priceUSD: sellingPrice } : m);
+      setPosItems(menu);
+      persistState('crescent_pos_items', menu);
+    }
+    appendAuditRecord('Update SKU', item.department, `Updated ${item.name} (SKU ${item.sku}): cost USD ${item.unitCostUSD.toFixed(2)}, selling price ${sellingPrice === null ? 'not set' : `USD ${sellingPrice.toFixed(2)}`}`);
+  };
+
+  // Bulk selling price change for the ticked items, saved together with the menu prices it moves
+  const handleChangeSellingPrices = (ids: string[], change: PriceChange) => {
+    const chosen = new Set(ids);
+    const updated = inventory.map(i => {
+      if (!chosen.has(i.id)) return i;
+      const linked = posItems.find(m => (m.stockId || `INV-${m.id}`) === i.id);
+      const base = linked ? linked.priceUSD : i.sellingPriceUSD;
+      return { ...i, sellingPriceUSD: newSellingPrice(base ?? 0, change), lastUpdated: new Date().toISOString() };
+    });
+    const menu = posItems.map(m => chosen.has(m.stockId || `INV-${m.id}`) ? { ...m, priceUSD: newSellingPrice(m.priceUSD, change) } : m);
+    setInventory(updated);
+    setPosItems(menu);
+    persistState('crescent_inventory', updated);
+    persistState('crescent_pos_items', menu);
+    const what = change.mode === 'set' ? `set to USD ${change.value.toFixed(2)}` : `${change.mode === 'increase' ? 'increased' : 'decreased'} by ${change.value}%`;
+    appendAuditRecord('Bulk Selling Price', 'Inventory', `Selling price ${what} for ${ids.length} item(s): ${updated.filter(i => chosen.has(i.id)).slice(0, 20).map(i => `${i.sku} USD ${(i.sellingPriceUSD ?? 0).toFixed(2)}`).join(', ')}${ids.length > 20 ? ', …' : ''}`);
   };
 
   // The server numbers the expense and writes the audit entries for capturing, editing and deleting it
@@ -1184,7 +1230,14 @@ export default function App() {
                     sellingPrices={sellingPrices}
                     onImportInventory={handleImportInventory}
                     onAddMessage={appendLog}
+                    issues={stockIssues}
+                    onUpdateInventoryItem={handleUpdateInventoryItem}
+                    onChangeSellingPrices={handleChangeSellingPrices}
                   />
+                )}
+
+                {activeTab === 'issuing' && (
+                  <StockIssuing inventory={inventory} issues={stockIssues} role={currentRole} onIssue={handleIssueStock} onClose={handleCloseIssue} />
                 )}
 
                 {activeTab === 'receiving' && (

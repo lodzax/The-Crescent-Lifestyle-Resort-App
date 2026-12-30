@@ -81,6 +81,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 | Kitchen | ✓ | ✓ | | | ✓ | | | |
 | Inventory | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
 | Goods Receiving | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
+| Stock Issuing ⁴ | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
 | Staff Roster | ✓ | ✓ ² | ✓ | | | | | ✓ |
 | Billing | ✓ | ✓ | ✓ | | | | | ✓ |
 | Quotations | ✓ | ✓ | ✓ | | | | | ✓ |
@@ -95,6 +96,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 ¹ Cashiers and Receptionists can only use the POS terminals an administrator has ticked for them.
 ² Only Admins and General Managers can log shifts and enter hours worked; the others can only view the roster.
 ³ Finance can capture and edit expenses; only Admins and General Managers can delete one.
+⁴ Finance can see what was issued; Admin, General Manager, Chef/Kitchen and Butcher/Cafe can also issue stock and close issues.
 
 Other rules worth telling trainees early:
 
@@ -499,7 +501,7 @@ alert shows the current stock and the safety limit. **Locate SKU** finds the ite
 
 ### 5.2 Inventory
 
-**Inventory** lists every stock item with its supplier, cost and a stock bar against its minimum level. Search by
+**Inventory** lists every stock item with its supplier, cost, selling price and a stock bar against its minimum level. Search by
 name, SKU or supplier, and filter by department, supplier and stock status (**Healthy**, **Critical (at/below
 minimum)**, **Out of stock**).
 
@@ -520,10 +522,29 @@ order.
 > alert list also adds stock immediately.
 
 To add a new stock item press **Add Strategic SKU**, fill in the name, SKU, division, opening stock, minimum level
-(**Alert Floor Trigger**), unit, cost and supplier, and press **Commit SKU & Register Alert**. Many items at once can be
+(**Alert Floor Trigger**), unit, cost, **Selling Price (USD)** (optional) and supplier, and press **Commit SKU & Register Alert**. Many items at once can be
 loaded with **Import XLSX**; **Template** downloads the spreadsheet layout to fill in.
 
 ![Adding a stock item](images/inventory-add-item.png)
+
+**Selling price, and the View, Update and Delete buttons.** In the table view (the list icon beside the filters) each
+item shows its **Selling price** and an **Actions** column:
+
+- **View** (eye) shows everything about the item: cost, selling price and margin, stock value, what the tills have sold,
+  and every issue of it to the Kitchen or Cafe Bar ([5.4](#54-issuing-stock-to-the-kitchen-and-cafe-bar)).
+- **Update** (pencil) changes the name, SKU, department, supplier, unit, alert level, cost and selling price. Stock
+  itself is changed by receiving, issuing or the **-1** and **+5** buttons, not here.
+- **Delete** (bin) is described below.
+
+When a menu item at a till sells from the stock item, its menu price is the selling price: changing it here changes it
+at the till as well. An item that is not on the menu keeps the price as a list price only.
+
+**Changing many selling prices at once.** Tick the box beside each item, or the box in the heading to tick the whole
+page. A bar appears: choose **Set to a price (USD)**, **Increase by a percentage** or **Decrease by a percentage**,
+enter the amount and press **Apply to selected**. Confirm the box that lists how many items change. Items that have no
+price yet are skipped by a percentage change. The change is written to the audit log (**Bulk Selling Price**).
+
+![Bulk selling price](images/inventory-actions.png)
 
 **Deleting a stock item.** An Admin or General Manager can remove an item that was added by mistake or is no longer
 used. Press **Delete** on the item and confirm; the box shows how much stock it still has. Other roles do not see the
@@ -552,6 +573,38 @@ The delivery gets a GRN number and the stock goes up at once. **Received goods**
 GRN, supplier or item. A delivery cannot be deleted, so check the lines before pressing the button.
 
 ![Delivery recorded](images/received-goods-list.png)
+
+### 5.4 Issuing stock to the Kitchen and Cafe Bar
+
+**Who:** Admin, General Manager, Chef/Kitchen and Butcher/Cafe issue stock. Finance can see the issues.
+
+Stock that leaves the store to make meals and drinks is issued, so that stock on hand stays right and nothing
+disappears unexplained.
+
+1. Go to **Stock Issuing** (under Operations). Under **Issue stock**, choose **Issue to**: **Kitchen** or **Cafe Bar**. **For**
+   fills in as *Meal production* or *Beverage production*; change it if needed.
+2. Check the **Date** and enter who **Collected** the stock.
+3. Choose each **Item** (the list shows what is in stock) and the **Quantity**. **Add line** adds another item. The cost
+   of the stock issued is shown below.
+4. Press **Issue stock** and confirm. The stock comes off the shelf at once, and the issue gets a number such as
+   *ISS-CRES-00001*. You cannot issue more than is in stock.
+
+When the shift or the batch is finished, **close** the issue:
+
+1. Click the issue to open it and press **Close this issue**.
+2. For each item enter how much came **Returned** to the store and how much was **Wasted** (spoiled, spilt, dropped).
+   Whatever is left is recorded as **Used**.
+3. Press **Close issue** and confirm. Returned stock goes back on the shelf. A closed issue cannot be changed.
+
+![Stock Issuing](images/stock-issuing.png)
+
+- The two boxes above the list total each destination's **Issued**, **Used** and **Wasted** cost for the period and
+  filters chosen. Filter by date, destination, status (**Open** or **Closed**) or search; **Export CSV** saves the lines.
+- An issue made by mistake: close it with everything **Returned**.
+- Every issue and closing is written to the audit log (**Issue Stock**, **Close Stock Issue**), and **View** on an item in
+  Inventory lists its issues.
+- Issuing needs a connection to the server, like Goods Receiving: a client computer that is **Offline** cannot issue
+  stock ([2.9](#29-when-the-server-cannot-be-reached)).
 
 ---
 
@@ -841,12 +894,14 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Pauses and resumes an order, and sends one back
 - [ ] Reads the low stock alerts
 - [ ] Records a delivery in Goods Receiving
+- [ ] Issues stock to the Kitchen, then closes the issue with returned and wasted quantities
 - [ ] Knows not to dispatch a purchase order for goods that have not arrived
 
 **Butcher/Cafe**
 
 - [ ] Sells on their terminal and closes the session
 - [ ] Checks stock levels and records a delivery
+- [ ] Issues stock to the Cafe Bar and closes the issue
 
 **Butler/Events**
 
@@ -869,6 +924,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Closes a session that a cashier left open
 - [ ] Finds the **Offline · check** sales in Sales and reads why they were flagged
 - [ ] Deletes a stock item added by mistake, and knows why a menu item's stock cannot be deleted
+- [ ] Updates an item's selling price, and changes the prices of several items together
 
 **Admin**
 
