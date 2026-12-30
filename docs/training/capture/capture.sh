@@ -74,7 +74,7 @@ for _ in $(seq 60); do curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/" 2>/d
 curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/" 2>/dev/null || { cat "$WORK/server.log"; die "the app server did not start"; }
 
 export CAPTURE_BASE="http://127.0.0.1:$APP_PORT" CAPTURE_CREDS="$WORK/creds.env" CAPTURE_SHOTS="$WORK/shots"
-for step in "$HERE"/0[0-9]-*.cjs; do
+for step in "$HERE"/[0-9][0-9]-*.cjs; do
   echo "== $(basename "$step")"
   node "$step"
 done

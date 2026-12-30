@@ -33,7 +33,7 @@ import { motion, AnimatePresence } from 'motion/react';
 // Import Types
 import { 
   GuestBooking, 
-  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, 
+  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, 
   POSItem, 
   POSOrder, 
   StaffSchedule, 
@@ -72,6 +72,7 @@ import CompanySettingsPage from './components/CompanySettingsPage';
 import { CompanySettings, DEFAULT_COMPANY } from './company';
 import GoodsReceiving from './components/GoodsReceiving';
 import Quotations from './components/Quotations';
+import Expenses from './components/Expenses';
 import Sales from './components/Sales';
 import Transactions from './components/Transactions';
 import ZReports from './components/ZReports';
@@ -84,13 +85,13 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', expenses: 'Expenses', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
 const COLLECTION_FOR: Record<string, Collection> = {
   crescent_bookings: 'bookings', crescent_inventory: 'inventory', crescent_pos_items: 'posItems', crescent_orders: 'orders',
-  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations',
+  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations', crescent_expenses: 'expenses',
 };
 const POLL_MS = 3000;
 const TIMEOUT_NOTICE = 'You were signed out because of inactivity. Please sign in again.';
@@ -121,6 +122,7 @@ export default function App() {
   const [staff, setStaff] = useState<StaffSchedule[]>([]);
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
   const [posSessions, setPosSessions] = useState<PosSession[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
   // Sales less voids and returns
@@ -155,6 +157,7 @@ export default function App() {
     setCompany({ ...DEFAULT_COMPANY, ...c.settings[0] });
     setGoodsReceipts(c.goodsReceived);
     setQuotations(c.quotations);
+    setExpenses(c.expenses || []); // a copy saved by an older version of the app has none
     setPosSessions(c.posSessions);
     setUsers(s.users);
     setResetRequests(s.resetRequests);
@@ -336,6 +339,17 @@ export default function App() {
     persistState('crescent_quotations', updated);
     const action = !existing ? 'Create Quotation' : existing.status !== quote.status ? 'Quotation Status' : 'Update Quotation';
     appendAuditRecord(action, 'Finance', `${quote.quoteNumber || 'New quotation'} for ${quote.customerName}: USD ${quote.totalUSD.toFixed(2)}, ${quote.status}`);
+  };
+
+  // The server numbers the expense and writes the audit entries for capturing, editing and deleting it
+  const handleSaveExpense = (expense: Expense, isNew: boolean) => {
+    const updated = isNew ? [expense, ...expenses] : expenses.map(e => e.id === expense.id ? expense : e);
+    setExpenses(updated);
+    persistState('crescent_expenses', updated);
+  };
+  const handleDeleteExpense = (expense: Expense) => {
+    setExpenses(prev => prev.filter(e => e.id !== expense.id));
+    syncRef.current?.remove('expenses', expense.id);
   };
 
   // Custom POS menu items
@@ -1172,6 +1186,10 @@ export default function App() {
 
                 {activeTab === 'quotations' && (
                   <Quotations quotations={quotations} menu={posItems} company={company} onSave={handleSaveQuotation} />
+                )}
+
+                {activeTab === 'expenses' && (
+                  <Expenses expenses={expenses} role={currentRole} company={company} onSave={handleSaveExpense} onDelete={handleDeleteExpense} />
                 )}
 
                 {activeTab === 'scheduling' && (

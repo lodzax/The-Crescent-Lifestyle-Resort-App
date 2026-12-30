@@ -3,10 +3,11 @@ import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordColumns, write } from './db';
-import { ALL_ROLES, canAccess, canDeleteInventory, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
+import { ALL_ROLES, canAccess, canDeleteExpense, canDeleteInventory, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
-import { BillingInvoice, OperationalRole, POSOrder, POSReturn, PosSession } from '../src/types';
+import { expenseChanges, expenseProblem } from '../src/expenses';
+import { BillingInvoice, Expense, OperationalRole, POSOrder, POSReturn, PosSession } from '../src/types';
 import { TILL_CURRENCIES } from '../src/saleMoney';
 import { buildZReport } from '../src/zReport';
 import { DEFAULT_COMPANY } from '../src/company';
@@ -108,6 +109,15 @@ async function nextQuoteNumber(c: PoolConnection): Promise<string> {
   const [[row]] = await c.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM records WHERE collection = 'quotations'");
   return `QUO-CRES-${new Date().getFullYear()}-${String(Number(row.n) + 1).padStart(4, '0')}`;
 }
+
+// Numbered from a counter that is never reused, so deleting an expense does not free its number for the next one
+async function nextExpenseNumber(c: PoolConnection): Promise<string> {
+  await c.query("INSERT INTO meta (k, v) VALUES ('expenseSeq', 1) ON DUPLICATE KEY UPDATE v = v + 1");
+  const [[row]] = await c.query<RowDataPacket[]>("SELECT v FROM meta WHERE k = 'expenseSeq'");
+  return `EXP-CRES-${String(Number(row.v)).padStart(5, '0')}`;
+}
+
+const expenseLine = (e: Expense) => `${e.expenseNumber} (${e.payee}, ${e.category}, ${e.department}, ${e.currency} ${e.amount.toFixed(2)} = USD ${e.amountUSD.toFixed(2)}, ${e.status})`;
 
 // ---- POS sessions ----
 async function posSessions(c: PoolConnection): Promise<PosSession[]> {
@@ -409,8 +419,16 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     if (!canAccess(user.role, 'quotations')) throw new HttpError(403, 'Your role cannot change quotations.');
     if (type !== 'delete') checkQuotation(op.data);
   }
+  if (collection === 'expenses') {
+    if (!canAccess(user.role, 'expenses')) throw new HttpError(403, 'Your role cannot change expenses.');
+    if (type === 'delete' && !canDeleteExpense(user.role)) throw new HttpError(403, 'Only an Admin or General Manager can delete an expense.');
+    if (type !== 'delete') {
+      const problem = expenseProblem(op.data);
+      if (problem) throw new HttpError(400, problem);
+    }
+  }
   if (collection === 'posSessions') throw new HttpError(403, 'POS sessions are opened and closed from the Point of Sale.');
-  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted' && collection !== 'inventory') throw new HttpError(403, 'These records cannot be deleted.');
+  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted' && collection !== 'inventory' && collection !== 'expenses') throw new HttpError(403, 'These records cannot be deleted.');
   if (type === 'delete' && collection === 'inventory') await checkInventoryDelete(c, user, id);
   if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived')) throw new HttpError(403, 'History records cannot be edited.');
   if (collection === 'posItems' || collection === 'posDeleted') await checkMenuChange(c, user, op);
@@ -430,6 +448,9 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       doc = { ...withArrival(doc), voided: undefined, returns: undefined, soldBy: user.name };
     }
     if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
+    if (collection === 'expenses') {
+      doc = { ...doc, expenseNumber: await nextExpenseNumber(c), capturedBy: user.name, timestamp: new Date().toISOString(), updatedBy: undefined, updatedAt: undefined };
+    }
     if (collection === 'inventory' && !(Number(doc.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
     try {
       await insertRecord(c, collection, doc);
@@ -438,6 +459,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       if (collection === 'posDeleted') return;
       throw new HttpError(409, 'A record with the same reference was just created on another computer.');
     }
+    if (collection === 'expenses') await audit(c, user, 'Create Expense', `Captured ${expenseLine(doc)}`, 'Finance');
     return;
   }
 
@@ -445,6 +467,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   const row = rows[0];
   if (type === 'delete') {
     await c.query('DELETE FROM records WHERE collection = ? AND id = ?', [collection, id]);
+    if (collection === 'expenses' && row) await audit(c, user, 'Delete Expense', `Deleted ${expenseLine(JSON.parse(row.data))}`, 'Finance');
     return;
   }
   if (!row) throw new HttpError(409, 'This record was removed on another computer.');
@@ -473,8 +496,13 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   }
   if (collection === 'quotations') next = { ...next, quoteNumber: current.quoteNumber, createdBy: current.createdBy, timestamp: current.timestamp };
   if (collection === 'inventory' && !(Number(next.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
+  if (collection === 'expenses') next = { ...next, expenseNumber: current.expenseNumber, capturedBy: current.capturedBy, timestamp: current.timestamp, updatedBy: user.name, updatedAt: new Date().toISOString() };
 
   await c.query('UPDATE records SET data = ?, version = version + 1 WHERE collection = ? AND id = ?', [JSON.stringify(next), collection, id]);
+  if (collection === 'expenses') {
+    const changes = expenseChanges(current, next);
+    await audit(c, user, 'Update Expense', `${current.expenseNumber} (${current.payee}): ${changes.length ? changes.join('; ') : 'no field changed'}`, 'Finance');
+  }
 }
 
 export function createApp(pool: Pool, staticDir: string) {
@@ -715,6 +743,7 @@ export function createApp(pool: Pool, staticDir: string) {
         const doc = JSON.parse(r.data);
         // Only managers see everyone's audit trail; others see their own activity
         if (r.collection === 'audits' && !canAccess(req.user.role, 'auditlogs') && doc.userId !== req.user.id) continue;
+        if (r.collection === 'expenses' && !canAccess(req.user.role, 'expenses')) continue;
         collections[r.collection].push(doc);
         versions[`${r.collection}/${r.id}`] = r.version;
       }

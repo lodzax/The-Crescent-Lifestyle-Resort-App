@@ -86,6 +86,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 | Quotations | ✓ | ✓ | ✓ | | | | | ✓ |
 | Analytics | ✓ | ✓ | | | | | | ✓ |
 | Reports | ✓ | ✓ | | | | | | ✓ |
+| Expenses ³ | ✓ | ✓ | | | | | | ✓ |
 | Audit Logs | ✓ | ✓ | | | | | | |
 | Training Guide | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | User Management | ✓ | | | | | | | |
@@ -93,6 +94,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 
 ¹ Cashiers and Receptionists can only use the POS terminals an administrator has ticked for them.
 ² Only Admins and General Managers can log shifts and enter hours worked; the others can only view the roster.
+³ Finance can capture and edit expenses; only Admins and General Managers can delete one.
 
 Other rules worth telling trainees early:
 
@@ -615,6 +617,46 @@ invoices, quotations, bookings, stock, goods received and the staff roster with 
 
 ![The Z-Report Summary](images/report-z-summary.png)
 
+### 6.5 Expenses
+
+**Who:** Admin, General Manager and Finance. The page is under **Admin** in the left-hand menu; other roles do not see it.
+
+Use **Expenses** to record what the resort spends and to see where the money goes.
+
+**Capture an expense**
+
+1. Go to **Expenses**. Under **Capture an expense**, enter the **Date** the cost was incurred.
+2. Choose the **Category** (for example *Utilities*) and the **Department / cost centre** that carries the cost.
+3. Enter the **Supplier / payee** and a **Description**.
+4. Enter the **Amount** and its **Currency** (US dollars, Rand or Pula). The page shows what it is recorded as in US
+   dollars, using the rate in Settings at the time. That rate is kept with the expense.
+5. Choose the **Payment method**, type the supplier's **Invoice / reference no.**, and set the **Status**:
+   **Pending** (waiting for approval), **Approved**, or **Paid**.
+6. Press **Save expense**. It gets a number such as *EXP-CRES-00001*, and your name is recorded as the person who
+   captured it.
+
+**Find and total expenses**
+
+- **Find expenses** narrows the list by period (**This month**, **Last 30 days**, **This year**, **All time**, or your
+  own **From** and **To** dates), **category**, **department** and **status**. The search box looks in the payee,
+  description, reference and number. **Reset filters** goes back to this month.
+- The figures above the list always follow the filters: **Total spend**, **Paid**, **Still to pay** (pending and approved)
+  and the **Average expense**. Below them, **Spend by category**, **Spend by department** and **Spend by month** show
+  where the money went. All totals are in US dollars.
+- **Export CSV** saves the expenses shown.
+
+![Expenses](images/expenses.png)
+
+**Correct or remove an expense**
+
+- **Edit** loads the expense into the form. Change what is wrong and press **Save changes**. The status menu in the list
+  changes **Pending**, **Approved** and **Paid** without opening the form.
+- **Delete** (Admin and General Manager only) asks you to confirm. Its number is not used again.
+- Every capture, edit and deletion is written to the **Audit Logs**, with who did it and what changed.
+
+> Expenses need a connection to the server. A client computer that is **Offline** cannot capture or change them
+> ([2.9](#29-when-the-server-cannot-be-reached)): wait until it is back online.
+
 ---
 
 ## Module 7: Managers
@@ -816,12 +858,14 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Settles an invoice in the right currency and method
 - [ ] Reviews Z-reports and follows up Short and Over
 - [ ] Runs, views and downloads reports for a period
+- [ ] Captures an expense, finds it again with the filters, and reads the totals by category and month
 
 **General Manager**
 
 - [ ] Logs a shift and enters hours
 - [ ] Processes a return and a void with a reason
 - [ ] Reads Transactions and Audit Logs
+- [ ] Captures and corrects an expense, and deletes one entered by mistake
 - [ ] Closes a session that a cashier left open
 - [ ] Finds the **Offline · check** sales in Sales and reads why they were flagged
 - [ ] Deletes a stock item added by mistake, and knows why a menu item's stock cannot be deleted

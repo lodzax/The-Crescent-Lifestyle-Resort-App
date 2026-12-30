@@ -74,6 +74,7 @@ the data the previous ones left:
 | `07-sales-corrections.cjs` | General Manager | A return and a void |
 | `08-close-and-finance.cjs` | Receptionist, Finance, Cashier | Guest folio, quotation, invoice settlement, closing a till, Z-report |
 | `09-manager-views.cjs` | General Manager | Dashboard, transactions, Z-reports, analytics, reports, audit logs |
+| `10-expenses.cjs` | Finance, General Manager | Expenses: capture, edit, filters, totals, delete and role limits (the step also checks them and fails if one is wrong) |
 
 `lib.cjs` holds the shared helpers: signing in and out, opening a page from the menu, taking a screenshot, and
 `mark()`, which draws the red outline around the button the guide tells the trainee to press.

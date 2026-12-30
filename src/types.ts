@@ -69,6 +69,32 @@ export interface GoodsReceipt {
   timestamp: string;
 }
 
+export type ExpenseStatus = 'Pending' | 'Approved' | 'Paid';
+
+// One item of company spending, captured by management. Expenses are recorded in US dollars as the book value
+// and also in the currency they were paid in; the rate is fixed when the expense is captured.
+export interface Expense {
+  id: string;
+  expenseNumber: string; // assigned by the server
+  date: string; // yyyy-mm-dd, when the cost was incurred
+  category: string;
+  department: string; // cost centre
+  payee: string; // supplier or person paid
+  description: string;
+  amount: number; // in `currency`
+  currency: CurrencyType; // USD, ZAR or BWP
+  exchangeRate: number; // units of `currency` per USD when captured
+  amountUSD: number; // book value
+  paymentMethod: string;
+  reference: string; // supplier's invoice or receipt number
+  status: ExpenseStatus;
+  notes: string;
+  capturedBy: string; // set by the server
+  timestamp: string; // set by the server
+  updatedBy?: string; // set by the server on edits
+  updatedAt?: string;
+}
+
 export interface POSItem {
   id: string;
   name: string;

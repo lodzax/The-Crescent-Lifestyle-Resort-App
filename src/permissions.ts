@@ -27,6 +27,7 @@ export const PAGES: PageAccess[] = [
   { id: 'quotations', label: 'Quotations', group: 'Finance', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
   { id: 'analytics', label: 'Analytics', group: 'Finance', roles: ['Admin', 'General Manager', 'Finance'] },
   { id: 'reports', label: 'Reports', group: 'Finance', roles: ['Admin', 'General Manager', 'Finance'] },
+  { id: 'expenses', label: 'Expenses', group: 'Admin', roles: ['Admin', 'General Manager', 'Finance'] },
   { id: 'auditlogs', label: 'Audit Logs', group: 'Admin', roles: ['Admin', 'General Manager'] },
   { id: 'training', label: 'Training Guide', group: 'Admin', roles: ALL_ROLES },
   { id: 'users', label: 'User Management', group: 'Admin', roles: ['Admin'] },
@@ -49,3 +50,6 @@ export const canDeleteInventory = (role: OperationalRole): boolean => role === '
 export const canEditMenu = (role: OperationalRole): boolean => role !== 'Cashier';
 
 export const pageLabel = (tab: string): string => PAGES.find(p => p.id === tab)?.label || tab;
+
+// Management and Finance capture and correct expenses; deleting one is left to the people who can also void a sale
+export const canDeleteExpense = (role: OperationalRole): boolean => role === 'Admin' || role === 'General Manager';
