@@ -1,3 +1,4 @@
+import { CustomCurrency, customRates } from './currencies';
 import { 
   GuestBooking, 
   InventoryItem, 
@@ -31,11 +32,14 @@ export const CURRIC_RATES: CurrencyRate[] = [
 ];
 
 // Rand and Pula rates come from Admin > Settings. A currency without a rate is not offered.
-export function currencyRates(settings: { zarRate: number; bwpRate: number }): CurrencyRate[] {
+export function currencyRates(settings: { zarRate: number; bwpRate: number; currencies?: CustomCurrency[] }): CurrencyRate[] {
+  const { add, hide } = customRates(settings);
+  const added = new Set(add.map(r => r.code));
   return [
-    ...CURRIC_RATES.filter(r => r.code !== 'ZAR'),
-    { code: 'ZAR' as const, symbol: 'R', rate: settings.zarRate, name: 'South African Rand' },
-    { code: 'BWP' as const, symbol: 'P', rate: settings.bwpRate, name: 'Botswana Pula' },
+    ...CURRIC_RATES.filter(r => r.code !== 'ZAR' && !added.has(r.code) && !hide.includes(r.code)),
+    { code: 'ZAR', symbol: 'R', rate: settings.zarRate, name: 'South African Rand' },
+    { code: 'BWP', symbol: 'P', rate: settings.bwpRate, name: 'Botswana Pula' },
+    ...add,
   ].filter(r => r.rate > 0);
 }
 

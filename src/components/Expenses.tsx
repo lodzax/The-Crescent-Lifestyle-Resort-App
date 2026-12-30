@@ -3,7 +3,8 @@ import { Wallet, Plus, Pencil, Trash2, Search, Download, CheckCircle2, Save } fr
 import { CurrencyType, Expense, ExpenseStatus, OperationalRole } from '../types';
 import { CompanySettings } from '../company';
 import { currencyRates } from '../data';
-import { TILL_CURRENCIES, cents } from '../saleMoney';
+import { cents } from '../saleMoney';
+import { expenseCurrencies, knownCurrencies } from '../currencies';
 import { formatAmount } from '../invoiceMoney';
 import { today } from '../quotationMoney';
 import { canDeleteExpense } from '../permissions';
@@ -80,7 +81,7 @@ export default function Expenses({ expenses, role, company, onSave, onDelete }: 
 
   const rates = currencyRates(company);
   const editing = expenses.find(e => e.id === form.id);
-  const currencies = TILL_CURRENCIES.filter(c => rates.some(r => r.code === c) || c === form.currency);
+  const currencies = expenseCurrencies(company).filter(c => rates.some(r => r.code === c) || c === form.currency);
   // The rate is fixed when an expense is captured; changing the currency of an edit uses today's rate
   const rateFor = (c: CurrencyType) => c === 'USD' ? 1 : editing && editing.currency === c ? editing.exchangeRate : rates.find(r => r.code === c)?.rate || 0;
   const rate = rateFor(form.currency);
@@ -125,7 +126,7 @@ export default function Expenses({ expenses, role, company, onSave, onDelete }: 
       capturedBy: editing?.capturedBy || '',
       timestamp: editing?.timestamp || new Date().toISOString(),
     };
-    const problem = expenseProblem(expense);
+    const problem = expenseProblem(expense, knownCurrencies(company));
     if (problem) return setError(problem);
     onSave(expense, !editing);
     setDone(`${editing ? 'Changes to the expense for' : 'Expense for'} ${expense.payee} (${formatAmount(expense.amount, expense.currency)}) saved.`);

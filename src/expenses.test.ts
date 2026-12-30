@@ -28,7 +28,8 @@ test('a valid expense passes and bad ones are explained', () => {
   assert.match(expenseProblem(make({ category: 'Nope' }))!, /category/);
   assert.match(expenseProblem(make({ department: '' }))!, /department/);
   assert.match(expenseProblem(make({ payee: '  ' }))!, /payee/);
-  assert.match(expenseProblem(make({ currency: 'EUR' as any }))!, /USD, ZAR or BWP/);
+  assert.match(expenseProblem(make({ currency: 'EUR' as any }))!, /currency/);
+  assert.equal(expenseProblem(make({ currency: 'EUR' as any, exchangeRate: 1, amountUSD: 100, amount: 100 }), ['USD', 'EUR']), null);
   assert.match(expenseProblem(make({ status: 'Lost' as any }))!, /status/);
   assert.match(expenseProblem(make({ paymentMethod: 'Barter' }))!, /paid/);
   assert.match(expenseProblem(null)!, /Check/);

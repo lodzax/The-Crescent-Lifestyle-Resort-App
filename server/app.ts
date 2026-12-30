@@ -12,7 +12,7 @@ import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
 import { BillingInvoice, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockIssue, Supplier } from '../src/types';
-import { TILL_CURRENCIES } from '../src/saleMoney';
+import { closingCurrencies, currenciesProblem, knownCurrencies, tillCurrencies } from '../src/currencies';
 import { buildZReport } from '../src/zReport';
 import { DEFAULT_COMPANY } from '../src/company';
 import { INITIAL_POS_ITEMS, currencyRates, isStockTracked } from '../src/data';
@@ -234,8 +234,11 @@ const openSessionOn = async (c: PoolConnection, terminal: string) =>
   (await posSessions(c)).find(s => s.terminal === terminal && s.status === 'Open');
 
 // One amount per till currency, each of which must be given (zero is fine)
-function cashAmounts(input: any, message: string): Record<string, number> {
-  return Object.fromEntries(TILL_CURRENCIES.map(code => {
+async function tillCurrenciesNow(c: PoolConnection): Promise<string[]> {
+  return tillCurrencies({ ...DEFAULT_COMPANY, ...(await readRecord<object>(c, 'settings', 'company')) });
+}
+function cashAmounts(input: any, message: string, currencies: string[]): Record<string, number> {
+  return Object.fromEntries(currencies.map(code => {
     const value = input?.[code];
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1e9) throw new HttpError(400, message);
     return [code, Math.round(value * 100) / 100];
@@ -246,14 +249,15 @@ async function openPosSession(c: PoolConnection, user: SessionUser, body: any) {
   const terminal = currentTerminalName(String(body?.terminal || ''));
   if (!TERMINALS.includes(terminal)) throw new HttpError(400, 'Unknown terminal.');
   requireTerminal(user, terminal);
-  const openingFloat = cashAmounts(body.openingFloat, 'Enter the opening cash for each currency (0 if none).');
+  const till = await tillCurrenciesNow(c);
+  const openingFloat = cashAmounts(body.openingFloat, 'Enter the opening cash for each currency (0 if none).', till);
   const open = await openSessionOn(c, terminal);
   if (open) throw new HttpError(409, `${terminal} already has a session open by ${open.openedBy}.`);
   const session: PosSession = {
     id: newId('PS'), terminal, status: 'Open', openedAt: new Date().toISOString(), openedBy: user.name, openedById: user.id, openingFloat,
   };
   await insertRecord(c, 'posSessions', session);
-  await audit(c, user, 'Open POS Session', `Opened ${terminal} with float ${TILL_CURRENCIES.map(k => `${k} ${openingFloat[k].toFixed(2)}`).join(', ')}`, 'Sales');
+  await audit(c, user, 'Open POS Session', `Opened ${terminal} with float ${till.map(k => `${k} ${openingFloat[k].toFixed(2)}`).join(', ')}`, 'Sales');
 }
 
 async function closePosSession(c: PoolConnection, user: SessionUser, id: string, body: any) {
@@ -263,12 +267,13 @@ async function closePosSession(c: PoolConnection, user: SessionUser, id: string,
   if (session.openedById !== user.id && !canAccess(user.role, 'sales')) {
     throw new HttpError(403, `Only ${session.openedBy} or a manager can close this session.`);
   }
-  const counted = cashAmounts(body?.counted, 'Enter your cash count for every currency (0 if none) before closing.');
   const settings = { ...DEFAULT_COMPANY, ...(await readRecord<object>(c, 'settings', 'company')) };
   const rates = Object.fromEntries(currencyRates(settings).map(r => [r.code, r.rate]));
   const [orderRows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'orders'");
+  const orders: POSOrder[] = orderRows.map(r => JSON.parse(r.data));
+  const counted = cashAmounts(body?.counted, 'Enter your cash count for every currency (0 if none) before closing.', closingCurrencies(settings, session, orders));
   const closedBefore = (await posSessions(c)).filter(s => s.status === 'Closed').length;
-  const report = buildZReport(session, orderRows.map(r => JSON.parse(r.data)), {
+  const report = buildZReport(session, orders, {
     zNumber: `Z-${String(closedBefore + 1).padStart(5, '0')}`, closedAt: new Date().toISOString(), closedBy: user.name,
     notes: String(body.notes || '').trim().slice(0, 500), counted, rates,
   });
@@ -519,6 +524,8 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       (Object.keys(COMPANY_RATE_LIMITS) as CompanyRateField[]).every(k => isValidRate(k, op.data[k])) &&
       typeof op.data.pricesIncludeVat === 'boolean';
     if (!valid) throw new HttpError(400, 'Check the company details and rates.');
+    const problem = currenciesProblem(op.data.currencies);
+    if (problem) throw new HttpError(400, problem);
   }
   if (collection === 'staff' && !canAccess(user.role, 'scheduling')) throw new HttpError(403, 'Your role cannot change the staff roster.');
   if (collection === 'quotations') {
@@ -529,7 +536,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     if (!canAccess(user.role, 'expenses')) throw new HttpError(403, 'Your role cannot change expenses.');
     if (type === 'delete' && !canDeleteExpense(user.role)) throw new HttpError(403, 'Only an Admin or General Manager can delete an expense.');
     if (type !== 'delete') {
-      const problem = expenseProblem(op.data);
+      const problem = expenseProblem(op.data, knownCurrencies({ ...DEFAULT_COMPANY, ...(await readRecord<object>(c, 'settings', 'company')) }));
       if (problem) throw new HttpError(400, problem);
     }
   }
@@ -612,6 +619,8 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   if (collection === 'quotations') next = { ...next, quoteNumber: current.quoteNumber, createdBy: current.createdBy, timestamp: current.timestamp };
   if (collection === 'inventory' && !(Number(next.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
   if (collection === 'stockIssues') next = await closeIssue(c, user, current, next);
+  // A screen from before currencies existed saves the settings without them: they stay as they are
+  if (collection === 'settings' && next.currencies === undefined && current.currencies) next = { ...next, currencies: current.currencies };
   if (collection === 'suppliers') {
     const name = next.name.trim();
     const renamed = nameKey(name) !== nameKey(current.name) || name !== current.name;

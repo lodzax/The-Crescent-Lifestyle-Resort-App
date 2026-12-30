@@ -40,7 +40,9 @@ import { ARRIVALS, VEHICLE_REG_MAX, normalVehicleReg, terminalOf, vehicleRegProb
 import { ZReportModal } from './ZReportView';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
-import { cents, formatMoney, lineAmount, ticketTotal, TILL_CURRENCIES } from '../saleMoney';
+import { cents, formatMoney, lineAmount, ticketTotal } from '../saleMoney';
+import { closingCurrencies, tillCurrencies } from '../currencies';
+import { unpricedStock } from '../menuFromStock';
 import TenderPanel from './TenderPanel';
 import ThermalReceipt from './ThermalReceipt';
 import { printReceipt } from '../printReceipt';
@@ -148,7 +150,7 @@ export default function POS({ company,
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Card' | 'Mobile Pay'>('Cash');
 
   // Till currency, cash tendered and customer, shared by the cart and the entrance gate
-  const tillRates = currencyRates(company).filter(r => TILL_CURRENCIES.includes(r.code));
+  const tillRates = currencyRates(company).filter(r => tillCurrencies(company).includes(r.code));
   const [tillCurrency, setTillCurrency] = useState<CurrencyType>('USD');
   const till = tillRates.find(r => r.code === tillCurrency) || tillRates[0];
   const inTill = (priceUSD: number, quantity = 1) => formatMoney(lineAmount(priceUSD, quantity, till.rate), till.code);
@@ -369,6 +371,8 @@ export default function POS({ company,
     (categoryFilter === 'All' || item.category === categoryFilter) &&
     (!q || item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q))
   );
+
+  const unpriced = unpricedStock(selectedDept, inventory, posItems).filter(i => !q || i.name.toLowerCase().includes(q));
 
   // Unpaid stays shown on the Accommodation terminal
   const unpaidStays = bookings.filter(b => (b.status === 'Confirmed' || b.status === 'Pending') && b.paidStatus !== 'Paid');
@@ -700,14 +704,14 @@ export default function POS({ company,
 
       {session && (
         <div key={session.id}>
-          <SessionBar session={session} canClose={canCloseAny || session.openedById === userId}
+          <SessionBar currencies={closingCurrencies(company, session, orders)} session={session} canClose={canCloseAny || session.openedById === userId}
             onClose={async (counted, notes) => { await onCloseSession(session.id, counted, notes); clearCart(); setEntranceCounts({}); setClosedSessionId(session.id); }} />
         </div>
       )}
       {closedSession && <ZReportModal session={closedSession} company={company} onClose={() => setClosedSessionId('')} />}
 
       {!session ? (
-        <div key={terminal}><SessionOpenForm terminal={terminal} onOpen={openingFloat => onOpenSession(terminal, openingFloat)} /></div>
+        <div key={terminal}><SessionOpenForm currencies={tillCurrencies(company)} terminal={terminal} onOpen={openingFloat => onOpenSession(terminal, openingFloat)} /></div>
       ) : selectedDept === 'Entrance' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           <div className="lg:col-span-7 space-y-2">
@@ -1372,6 +1376,21 @@ export default function POS({ company,
                 );
               })}
             </div>
+          )}
+
+          {!isAccommodation && categoryFilter === 'All' && unpriced.length > 0 && (
+            <section aria-label="Stock without a selling price" className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
+              <h3 className="text-xs font-bold text-amber-900">In inventory, but cannot be sold yet: no selling price ({unpriced.length})</h3>
+              <p className="text-[11px] text-amber-800">To sell one, open Inventory, switch to List view and press Update (or tick several and change their selling price). It joins this menu once it has a price.</p>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {unpriced.map(i => (
+                  <li key={i.id} className="bg-white border border-amber-200 rounded-lg px-2.5 py-1.5 text-xs flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-700">{i.name}</span>
+                    <span className="text-[11px] text-slate-500 whitespace-nowrap">{i.stock} {i.unit} · no price</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
         </div>
 

@@ -29,7 +29,8 @@ import CompanyDetails from './CompanyDetails';
 import TenderPanel from './TenderPanel';
 import { paidEarlier } from '../folio';
 import { LOGO_BW } from '../logo';
-import { cents, TILL_CURRENCIES } from '../saleMoney';
+import { cents } from '../saleMoney';
+import { tillCurrencies } from '../currencies';
 import { CompanySettings } from '../company';
 
 interface BillingProps {
@@ -200,7 +201,7 @@ export default function Billing({
   const tendered = tender.key === tenderKey ? tender.value : '';
   const payingCash = methodChoice === 'Cash' && !!selectedInvoice && selectedInvoice.paymentStatus !== 'Fully Paid';
   const cashShort = payingCash && !(tendered !== '' && Number(tendered) >= due);
-  const cashRates = rates.filter(r => TILL_CURRENCIES.includes(r.code) || r.code === sale.currency);
+  const cashRates = rates.filter(r => tillCurrencies(company).includes(r.code) || r.code === sale.currency);
 
   // Finalize settlement
   const handleSettlePayout = () => {

@@ -1,5 +1,5 @@
 import { CurrencyType, POSOrder, PosSession, ZReport } from './types';
-import { cents, saleOf, TILL_CURRENCIES } from './saleMoney';
+import { cents, saleOf } from './saleMoney';
 import { returnValue, saleAmounts } from './sales';
 import { vatIncluded } from './vat';
 
@@ -31,7 +31,9 @@ export function buildZReport(
 
   const total = <T>(list: T[], pick: (x: T) => number) => cents(list.reduce((s, x) => s + pick(x), 0));
 
-  const cash = TILL_CURRENCIES.map(currency => {
+  // Every currency the drawer was opened or counted in (the counts are asked for each till currency at closing)
+  const drawer = [...new Set([...Object.keys(session.openingFloat), ...Object.keys(close.counted)])];
+  const cash = drawer.map(currency => {
     const openingFloat = session.openingFloat[currency] || 0;
     const sales = total(rung.filter(o => isCash(o) && saleOf(o).currency === currency), o => saleAmounts(o).gross);
     const refunded = total(refunds.filter(r => isCash(r.order) && saleOf(r.order).currency === currency), r => r.amount);

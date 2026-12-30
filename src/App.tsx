@@ -84,6 +84,8 @@ import { billedIn } from './invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from './vat';
 
 // Helper to convert rate
+import { registerCurrencies } from './currencies';
+import { menuAfterMove } from './menuFromStock';
 import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutServiceStock } from './data';
 
 const TAB_TITLES: Record<string, string> = {
@@ -165,7 +167,9 @@ export default function App() {
     setInvoices(c.invoices.map(withoutAddedVat));
     setNotifications(c.notifications);
     setAudits(c.audits);
-    setCompany({ ...DEFAULT_COMPANY, ...c.settings[0] });
+    const loaded = { ...DEFAULT_COMPANY, ...c.settings[0] };
+    registerCurrencies(loaded);
+    setCompany(loaded);
     setGoodsReceipts(c.goodsReceived);
     setQuotations(c.quotations);
     setStockIssues(c.stockIssues || []);
@@ -315,9 +319,10 @@ export default function App() {
   };
 
   const handleSaveCompany = (next: CompanySettings) => {
+    registerCurrencies(next);
     setCompany(next);
     persistState('crescent_settings', [next]);
-    appendAuditRecord('Update Settings', 'Security Admin', `Updated settings for ${next.name}: VAT ${next.vatRate}% (prices ${next.pricesIncludeVat ? 'include' : 'exclude'} VAT), 1 USD = ZAR ${next.zarRate}, BWP ${next.bwpRate || 'not set'}`);
+    appendAuditRecord('Update Settings', 'Security Admin', `Updated settings for ${next.name}: VAT ${next.vatRate}% (prices ${next.pricesIncludeVat ? 'include' : 'exclude'} VAT), 1 USD = ZAR ${next.zarRate}, BWP ${next.bwpRate || 'not set'}${(next.currencies || []).length ? `; other currencies ${(next.currencies || []).map(c => `${c.code} ${c.rate}${c.active ? '' : ' (off)'}${c.cash ? ' cash' : ''}`).join(', ')}` : ''}`);
   };
 
   // The server adds the received quantities to stock; the new levels arrive as soon as it confirms
@@ -370,11 +375,11 @@ export default function App() {
     const updated = inventory.map(i => i.id === item.id ? item : i);
     setInventory(updated);
     persistState('crescent_inventory', updated);
-    if (sellingPrice !== null) {
-      const menu = posItems.map(m => (m.stockId || `INV-${m.id}`) === item.id ? { ...m, priceUSD: sellingPrice } : m);
-      setPosItems(menu);
-      persistState('crescent_pos_items', menu);
-    }
+    const before = inventory.find(i => i.id === item.id);
+    let menu = before ? menuAfterMove(posItems, before, item) : posItems;
+    if (sellingPrice !== null) menu = menu.map(m => (m.stockId || `INV-${m.id}`) === item.id ? { ...m, priceUSD: sellingPrice } : m);
+    setPosItems(menu);
+    persistState('crescent_pos_items', menu);
     appendAuditRecord('Update SKU', item.department, `Updated ${item.name} (SKU ${item.sku}): cost USD ${item.unitCostUSD.toFixed(2)}, selling price ${sellingPrice === null ? 'not set' : `USD ${sellingPrice.toFixed(2)}`}`);
   };
 

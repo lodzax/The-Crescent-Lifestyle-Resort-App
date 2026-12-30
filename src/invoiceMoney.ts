@@ -1,5 +1,6 @@
 import { BillingInvoice, CurrencyRate, CurrencyType } from './types';
 import { cents } from './saleMoney';
+import { symbolOf } from './currencies';
 
 // Invoices are booked in US dollars and billed in the currency chosen for each one.
 // An unpaid invoice follows today's rate; a paid one keeps the rate it was settled at.
@@ -38,7 +39,5 @@ export function billedIn(invoice: BillingInvoice, currency: CurrencyType, rates:
   return { ...invoice, currencySelected: found ? currency : 'USD', exchangeRate: rate, convertedTotal: invoiceAmounts(invoice, rate).total };
 }
 
-const SYMBOLS: Record<CurrencyType, string> = { USD: '$', EUR: '€', GBP: '£', KES: 'KSh ', ZAR: 'R', BWP: 'P' };
-
 export const formatAmount = (amount: number, currency: CurrencyType) =>
-  `${amount < 0 ? '-' : ''}${SYMBOLS[currency]}${Math.abs(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  `${amount < 0 ? '-' : ''}${symbolOf(currency)}${Math.abs(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

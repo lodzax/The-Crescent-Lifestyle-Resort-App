@@ -8,7 +8,8 @@ export interface UserRoleProfile {
   departments: string[];
 }
 
-export type CurrencyType = 'USD' | 'EUR' | 'GBP' | 'KES' | 'ZAR' | 'BWP';
+// A three-letter code: USD, ZAR, BWP, EUR, GBP, KES, or one an administrator added under Settings
+export type CurrencyType = string;
 
 export interface CurrencyRate {
   code: CurrencyType;

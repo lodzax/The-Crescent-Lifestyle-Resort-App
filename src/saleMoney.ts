@@ -1,12 +1,12 @@
 import { CurrencyType, POSOrder } from './types';
+import { symbolOf } from './currencies';
 
-// The till takes payment in these; a currency without a rate in Settings is not offered
+// The till always takes these; others added under Settings come from tillCurrencies(). A currency without a rate is not offered
 export const TILL_CURRENCIES: CurrencyType[] = ['USD', 'ZAR', 'BWP'];
-const SYMBOLS: Partial<Record<CurrencyType, string>> = { USD: '$', ZAR: 'R', BWP: 'P' };
 
 export const cents = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-export const formatMoney = (amount: number, currency: CurrencyType) => `${SYMBOLS[currency] || '$'}${amount.toFixed(2)}`;
+export const formatMoney = (amount: number, currency: CurrencyType) => `${symbolOf(currency)}${amount.toFixed(2)}`;
 
 // Unit prices are converted first, so the lines on a ticket always add up to its total
 export const lineAmount = (priceUSD: number, quantity: number, rate: number) => cents(cents(priceUSD * rate) * quantity);

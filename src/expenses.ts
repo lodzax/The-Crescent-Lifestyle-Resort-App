@@ -1,5 +1,5 @@
 import { Expense, ExpenseStatus } from './types';
-import { TILL_CURRENCIES, cents } from './saleMoney';
+import { cents } from './saleMoney';
 
 // Shared by the Expenses page and the server, so both apply the same rules.
 
@@ -17,7 +17,7 @@ const isText = (v: unknown, max: number): v is string => typeof v === 'string' &
 const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
 
 // The first thing wrong with an expense, or null when it can be saved
-export function expenseProblem(e: any): string | null {
+export function expenseProblem(e: any, currencies: string[] = ['USD', 'ZAR', 'BWP']): string | null {
   if (!e || typeof e !== 'object') return 'Check the expense details.';
   if (!isDay(e.date)) return 'Enter the date of the expense.';
   if (!EXPENSE_CATEGORIES.includes(e.category)) return 'Choose a category.';
@@ -25,7 +25,7 @@ export function expenseProblem(e: any): string | null {
   if (!isText(e.payee, 120) || !e.payee.trim()) return 'Enter the supplier or payee.';
   if (!isText(e.description, 300) || !e.description.trim()) return 'Enter a description.';
   if (typeof e.amount !== 'number' || !Number.isFinite(e.amount) || e.amount <= 0 || e.amount > 1e9) return 'Enter an amount above zero.';
-  if (!TILL_CURRENCIES.includes(e.currency)) return 'Choose USD, ZAR or BWP.';
+  if (!currencies.includes(e.currency)) return 'Choose a currency.';
   if (typeof e.exchangeRate !== 'number' || !(e.exchangeRate > 0) || !Number.isFinite(e.exchangeRate) || (e.currency === 'USD' && e.exchangeRate !== 1)) return 'The exchange rate is not valid.';
   if (typeof e.amountUSD !== 'number' || !(e.amountUSD > 0) || Math.abs(e.amountUSD - e.amount / e.exchangeRate) > 0.011) return 'The amount in US dollars does not match the amount and rate.';
   if (!EXPENSE_PAYMENT_METHODS.includes(e.paymentMethod)) return 'Choose how it was paid.';

@@ -78,6 +78,36 @@ step('14 stock on terminals', async (page, c) => {
     for (const other of ITEMS.filter(o => o !== it)) assert.equal(await page.getByText(other.name, { exact: true }).count(), 0, `${other.name} is not on ${it.terminal}`);
     if (it === ITEMS[1]) await shot(page, 'pos-stock-item-on-terminal');
   }
+  // Stock with no selling price is listed on its terminal as not yet sellable, and joins the menu once priced
+  const admin = await tokenFor('neo.dube@crescent.example', c.STAFF_PASSWORD);
+  const bare = { id: 'INV-TT-BARE', sku: 'CAFE-TT-BARE', name: 'Terminal Test Oat Milk', department: 'Cafe', stock: 6, minStockLevel: 1, unit: 'liters', unitCostUSD: 1, supplier: 'Test', lastUpdated: new Date().toISOString() };
+  assert.equal((await api('POST', '/changes', { batchId: 'BT-bare', ops: [{ type: 'insert', collection: 'inventory', id: bare.id, data: bare }] }, admin)).status, 200);
+  await page.reload();
+  await tab(page, 'Point of Sale');
+  await page.getByRole('button', { name: /Cafe Bar/ }).first().click();
+  const waiting = page.getByRole('region', { name: 'Stock without a selling price' });
+  await waiting.getByText(bare.name, { exact: true }).waitFor();
+  await shot(page, 'pos-stock-without-price', { locator: waiting });
+  await tab(page, 'Inventory');
+  await page.getByRole('group', { name: 'View mode' }).getByRole('button', { name: /list/i }).click();
+  await page.getByRole('button', { name: `Update ${bare.name}` }).click();
+  const edit = page.getByRole('form', { name: 'Update inventory item' });
+  await edit.getByLabel('Selling price (USD)').fill('3.00');
+  await edit.getByRole('button', { name: /save/i }).click();
+  await page.waitForTimeout(2500);
+  await tab(page, 'Point of Sale');
+  await page.getByRole('button', { name: /Cafe Bar/ }).first().click();
+  await page.getByText(bare.name, { exact: true }).first().waitFor();
+  assert.equal(await waiting.getByText(bare.name, { exact: true }).count(), 0, 'priced: no longer listed as unsellable');
+
+  // Moving it to another department moves it to that department's terminal
+  await tab(page, 'Inventory');
+  await page.getByRole('button', { name: `Update ${bare.name}` }).click();
+  await edit.getByLabel('Department').selectOption('Butchery');
+  await edit.getByRole('button', { name: /save/i }).click();
+  await page.waitForTimeout(2500);
+  const moved = (await stateOf(admin)).collections.posItems.filter(p => p.stockId === bare.id);
+  assert.deepEqual(moved.map(m => m.department), ['Butchery']);
   assert.deepEqual(errors, [], 'no page errors');
   await logout(page);
   console.log('  stock on terminals checks passed');

@@ -10,6 +10,19 @@ export const hasSellingPrice = (item: Pick<InventoryItem, 'sellingPriceUSD'>) =>
 // The menu item that sells from a stock item (the same rule the server uses to protect a stock item from deletion)
 export const isLinked = (menuItem: Pick<POSItem, 'id' | 'stockId'>, stockId: string) => (menuItem.stockId || `INV-${menuItem.id}`) === stockId;
 
+// Stock of a terminal's department that is not on any menu because it has no selling price. The terminal lists these,
+// marked as not yet sellable, so nobody has to guess why a stock item is missing.
+export function unpricedStock(department: string, inventory: InventoryItem[], menu: Pick<POSItem, 'id' | 'stockId'>[]): InventoryItem[] {
+  if (!isSoldDepartment(department)) return [];
+  return inventory.filter(i => i.department === department && !hasSellingPrice(i) && !menu.some(m => isLinked(m, i.id)));
+}
+
+// A stock item moved to another department takes its menu entry to that department's terminal
+export function menuAfterMove(menu: POSItem[], before: InventoryItem, after: InventoryItem): POSItem[] {
+  if (before.department === after.department || after.department === 'General Housekeeping') return menu;
+  return menu.map(m => isLinked(m, after.id) && m.department === before.department ? { ...m, department: after.department as POSItem['department'] } : m);
+}
+
 // The menu entry a stock item needs, or null when it is not sold at a terminal, has no selling price yet, or already has one
 export function menuItemFor(item: InventoryItem, menu: Pick<POSItem, 'id' | 'stockId'>[]): POSItem | null {
   if (!isSoldDepartment(item.department) || !hasSellingPrice(item)) return null;

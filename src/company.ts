@@ -1,4 +1,6 @@
 // Company details, VAT rate and exchange rates configured under Admin > Settings
+import { CustomCurrency } from './currencies';
+
 export interface CompanySettings {
   id: 'company';
   name: string;
@@ -11,11 +13,12 @@ export interface CompanySettings {
   pricesIncludeVat: boolean; // when false, no VAT is charged or shown
   zarRate: number; // South African Rand per 1 USD
   bwpRate: number; // Botswana Pula per 1 USD; 0 until an administrator sets it
+  currencies?: CustomCurrency[]; // other currencies added under Settings
 }
 
 export const DEFAULT_COMPANY: CompanySettings = {
   id: 'company', name: 'The Crescent Lifestyle', address: '', phone: '', email: '', vatNumber: '', tinNumber: '',
-  vatRate: 15.5, pricesIncludeVat: false, zarRate: 18.2, bwpRate: 0,
+  vatRate: 15.5, pricesIncludeVat: false, zarRate: 18.2, bwpRate: 0, currencies: [],
 };
 
 export type CompanyTextField = 'name' | 'address' | 'phone' | 'email' | 'vatNumber' | 'tinNumber';

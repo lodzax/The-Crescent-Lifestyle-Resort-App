@@ -251,9 +251,16 @@ After the sale the receipt opens.
 
 ![A4 tax invoice](images/pos-invoice-a4.png)
 
+**A stock item is missing from a terminal?** Stock of the Restaurant, Cafe or Butchery departments that has no selling
+price is listed under the menu as **In inventory, but cannot be sold yet**. Open **Inventory**, switch to **List view**,
+press **Update** on the item and enter its **Selling price (USD)**. To price several at once, tick them and change their
+selling price. The item then joins the menu.
+
+![Stock waiting for a selling price](images/pos-stock-without-price.png)
+
 ### 2.4 Take payment in Rand or Pula
 
-1. Before sending the order, change **Currency** to ZAR or BWP. Prices are converted at the rate set by the
+1. Before sending the order, change **Currency** to ZAR, BWP or another cash currency ([Module 8](#81-company-settings)). Prices are converted at the rate set by the
    administrator.
 2. Type the amount tendered in that currency. The change is worked out in the same currency.
 
@@ -331,7 +338,7 @@ After each ticket the panel goes back to **Walk-in** with an empty registration 
 
 1. On the terminal press **Close session**.
 2. Count **all** the cash in the drawer, including the opening float, and type the total for each currency in
-   **Cash counted (USD / ZAR / BWP)**.
+   **Cash counted (USD / ZAR / BWP)**, and for any other currency the Administrator has marked as cash at the tills.
 3. If something is off, say why in **Notes**.
 4. Press **Submit count and close**, then confirm.
 
@@ -725,7 +732,7 @@ Use **Expenses** to record what the resort spends and to see where the money goe
 1. Go to **Expenses**. Under **Capture an expense**, enter the **Date** the cost was incurred.
 2. Choose the **Category** (for example *Utilities*) and the **Department / cost centre** that carries the cost.
 3. Enter the **Supplier / payee** and a **Description**.
-4. Enter the **Amount** and its **Currency** (US dollars, Rand or Pula). The page shows what it is recorded as in US
+4. Enter the **Amount** and its **Currency** (US dollars, Rand, Pula or a currency added in Settings). The page shows what it is recorded as in US
    dollars, using the rate in Settings at the time. That rate is kept with the expense.
 5. Choose the **Payment method**, type the supplier's **Invoice / reference no.**, and set the **Status**:
    **Pending** (waiting for approval), **Approved**, or **Paid**.
@@ -842,6 +849,18 @@ shown; **Insert Audit Note** adds a manual note, for example after a cash check.
 ![Company settings](images/settings.png)
 
 Update the exchange rates whenever the resort changes them. Sales already made keep the rate they were made at.
+
+**Adding a currency.** Under **Other currencies**, enter the three-letter **Currency code** (for example *ZMW*), the
+**Currency name**, its **Symbol** and the **Rate (per 1 USD)**, which is how many of that currency make one US dollar. Tick
+**Accept as cash at the tills** if cashiers may take it in the drawer, press **Add currency**, then **Save settings**.
+
+- A cash currency appears in the till's **Currency** list, and every session asks for its opening cash and its count. A
+  session that was already open when the currency was added asks for its count at closing too (type 0 if none).
+- A currency without the cash tick can still be used for invoices, quotations and expenses.
+- Change its rate in the table whenever it moves. Past sales, invoices and expenses keep the rate they were made at.
+- A saved currency cannot be deleted, because past records refer to it. Untick **In use** to stop using it.
+
+![Adding a currency](images/settings-currencies.png)
 
 ### 8.2 Add a staff account
 
@@ -977,6 +996,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 **Admin**
 
 - [ ] Updates company settings and exchange rates
+- [ ] Adds a currency, and knows how to stop using one
 - [ ] Creates a user, assigns terminals, resets a password and suspends a user
 
 Trainee: __________________  Trainer: __________________  Date: __________

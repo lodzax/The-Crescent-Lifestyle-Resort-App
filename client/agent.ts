@@ -13,7 +13,7 @@ import { IDLE_TIMEOUT_MS } from '../src/auth';
 import { DEFAULT_COMPANY } from '../src/company';
 import { currencyRates } from '../src/data';
 import { canAccess } from '../src/permissions';
-import { TILL_CURRENCIES } from '../src/saleMoney';
+import { closingCurrencies } from '../src/currencies';
 import { buildZReport } from '../src/zReport';
 import { POSOrder, PosSession } from '../src/types';
 
@@ -236,7 +236,8 @@ function offlineClose(userId: string, sessionId: string, body: any): { status: n
   if (session.status !== 'Open') return { status: 409, body: { error: 'This session is already closed.' } };
   if (session.openedById !== userId && !canAccess(profile.role as any, 'sales')) return { status: 403, body: { error: `Only ${session.openedBy} or a manager can close this session.` } };
   const counted: Record<string, number> = {};
-  for (const cur of TILL_CURRENCIES) {
+  const till = closingCurrencies({ ...DEFAULT_COMPANY, ...((snap.collections.settings || []).find(s => s.id === 'company') || {}) }, session, snap.collections.orders as POSOrder[]);
+  for (const cur of till) {
     const v = body?.counted?.[cur];
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return { status: 400, body: { error: 'Enter your cash count for every currency (0 if none) before closing.' } };
     counted[cur] = v;
