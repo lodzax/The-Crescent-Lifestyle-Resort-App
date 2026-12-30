@@ -21,6 +21,7 @@ export const COLLECTIONS = {
   posSessions: { newestFirst: true },
   expenses: { newestFirst: true },
   stockIssues: { newestFirst: true },
+  suppliers: { newestFirst: true },
 } as const;
 export type Collection = keyof typeof COLLECTIONS;
 
@@ -87,6 +88,20 @@ async function addMissingColumns(pool: Pool) {
   }
 }
 
+// A roster wing's name is stored on each shift as text
+const RENAMED_WINGS: [string, string][] = [['Cafe & Lounge', 'Cafe Bar']];
+
+async function renameWings(pool: Pool) {
+  let changed = 0;
+  for (const [from, to] of RENAMED_WINGS) {
+    const [recs] = await pool.query<ResultSetHeader>(
+      "UPDATE records SET data = REPLACE(data, ?, ?), version = version + 1 WHERE collection = 'staff' AND data LIKE ?",
+      [`"department":"${from}"`, `"department":"${to}"`, `%"department":"${from}"%`]);
+    changed += recs.affectedRows;
+  }
+  if (changed) await pool.query("UPDATE meta SET v = v + 1 WHERE k = 'rev'");
+}
+
 // A terminal's name is stored on staff accounts, sessions and sales, so renaming one rewrites them.
 // Audit history keeps the name as it was at the time. Safe to run on every start.
 const RENAMED_TERMINALS: [string, string][] = [['Espresso Bar', 'Cafe Bar']];
@@ -146,6 +161,7 @@ export async function initSchema(pool: Pool) {
   for (const sql of SCHEMA) await pool.query(sql);
   await addMissingColumns(pool);
   await renameTerminals(pool);
+  await renameWings(pool);
   const [rows] = await pool.query<RowDataPacket[]>("SELECT v FROM meta WHERE k = 'rev'");
   if (rows.length > 0) return;
   const c = await pool.getConnection();

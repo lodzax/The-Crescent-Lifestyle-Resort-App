@@ -59,3 +59,36 @@ test('selling price changes round to the cent and never go below zero', () => {
   assert.equal(newSellingPrice(9.99, { mode: 'decrease', value: 15 }), 8.49);
   assert.equal(newSellingPrice(10, { mode: 'decrease', value: 100 }), 0);
 });
+
+import { REPORT_TYPES, stockIssuingReport, stockUsageReport, ReportData } from './reports';
+
+test('stock issuing reports total issued, used and wasted, and ignore open issues for usage', () => {
+  const closed = issue({ id: 'C', issueNumber: 'ISS-CRES-00002', status: 'Closed', items: [
+    { inventoryId: 'INV1', name: 'Beef fillet', sku: 'B1', unit: 'kgs', quantity: 10, unitCostUSD: 20, returned: 2, wasted: 1 }] });
+  const open = issue({ id: 'O', date: '2026-03-12' });
+  const cafe = issue({ id: 'K', destination: 'Cafe Bar', date: '2026-02-01', status: 'Closed', items: [
+    { inventoryId: 'INV3', name: 'Coffee beans', sku: 'C1', unit: 'kgs', quantity: 4, unitCostUSD: 10, returned: 0, wasted: 0.5 }] });
+  const data = { stockIssues: [closed, open, cafe], orders: [], bookings: [], invoices: [], inventory: [], goodsReceived: [], sessions: [], quotations: [], staff: [] } as ReportData;
+  const all = { from: '', to: '' };
+
+  const r = stockIssuingReport(data, all, 'All');
+  const kpis = r.blocks.find(b => b.type === 'kpis') as any;
+  assert.deepEqual(kpis.items.map((k: any) => k.value), ['3', '$450.00', '$175.00', '$25.00']); // issued 200 + 210 + 40; used 140 + 35; wasted 20 + 5
+  const issues = r.blocks.find(b => b.type === 'table' && b.title === 'Issues') as any;
+  assert.equal(issues.rows.length, 3);
+  assert.deepEqual(issues.total.slice(-2), [450, 25]);
+
+  const kitchen = stockIssuingReport(data, all, 'Kitchen');
+  assert.equal((kitchen.blocks.find(b => b.type === 'kpis') as any).items[0].value, '2');
+  assert.match(kitchen.title, /Kitchen/);
+  assert.equal(stockIssuingReport(data, { from: '2026-03-11', to: '' }, 'All').blocks.find(b => b.type === 'kpis') !== undefined, true);
+
+  const u = stockUsageReport(data, all, 'All');
+  const items = u.blocks.find(b => b.type === 'table' && b.title === 'By item') as any;
+  assert.equal(items.rows.length, 2, 'open issue is not counted');
+  assert.deepEqual(items.rows[0].slice(0, 1), ['Beef fillet']); // largest wastage first
+  assert.deepEqual(items.total.slice(-2), [140 + 35, 25]);
+  assert.ok(REPORT_TYPES.some(t => t.id === 'issuing') && REPORT_TYPES.some(t => t.id === 'usage'));
+  // with no data nothing breaks
+  assert.ok(stockUsageReport({ ...data, stockIssues: undefined } as ReportData, all, 'All').blocks.length > 0);
+});

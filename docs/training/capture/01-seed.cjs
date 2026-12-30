@@ -53,7 +53,7 @@ const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().s
     // Departments must match the roster form's options: the POS and bookings pick staff by them
     const shifts = [
       ['Thandi Moyo', 'Receptionist', 'Reception', 'Morning (06:00 - 14:00)', '+267 71 000 101', 0],
-      ['Kagiso Sithole', 'Cashier', 'Cafe & Lounge', 'Morning (06:00 - 14:00)', '+267 71 000 102', 0],
+      ['Kagiso Sithole', 'Cashier', 'Cafe Bar', 'Morning (06:00 - 14:00)', '+267 71 000 102', 0],
       ['Tumelo Phiri', 'Head Chef', 'Kitchen & Restaurant', 'Afternoon (14:00 - 22:00)', '+267 71 000 103', 0],
       ['Mpho Ndlovu', 'Butcher', 'The Crescent Butchery', 'Morning (06:00 - 14:00)', '+267 71 000 104', 0],
       ['Boitumelo Kgosi', 'Butler', 'Events & Weddings', 'Afternoon (14:00 - 22:00)', '+267 71 000 105', 0],

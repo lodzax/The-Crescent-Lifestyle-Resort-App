@@ -61,7 +61,7 @@ export default function Reports({ data, company }: { data: ReportData; company: 
 
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
 
-      {(['Revenue', 'Departments and sales', 'Records'] as const).map(group => (
+      {(['Revenue', 'Departments and sales', 'Stock', 'Records'] as const).map(group => (
         <section key={group} className="space-y-2">
           <h3 className="text-sm font-bold text-slate-800">{group}</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">

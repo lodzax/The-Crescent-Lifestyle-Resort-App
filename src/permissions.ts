@@ -23,6 +23,7 @@ export const PAGES: PageAccess[] = [
   { id: 'inventory', label: 'Inventory', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
   { id: 'receiving', label: 'Goods Receiving', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
   { id: 'issuing', label: 'Stock Issuing', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
+  { id: 'suppliers', label: 'Suppliers', group: 'Operations', roles: ['Admin', 'General Manager', 'Chef/Kitchen', 'Butcher/Cafe', 'Finance'] },
   { id: 'scheduling', label: 'Staff Roster', group: 'Operations', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
   { id: 'billing', label: 'Billing', group: 'Finance', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
   { id: 'quotations', label: 'Quotations', group: 'Finance', roles: ['Admin', 'General Manager', 'Receptionist', 'Finance'] },
@@ -54,6 +55,10 @@ export const pageLabel = (tab: string): string => PAGES.find(p => p.id === tab)?
 
 // Management and Finance capture and correct expenses; deleting one is left to the people who can also void a sale
 export const canDeleteExpense = (role: OperationalRole): boolean => role === 'Admin' || role === 'General Manager';
+
+// Management and Finance keep the supplier register; the kitchen and store staff can look suppliers up. Deleting is left to management.
+export const canManageSuppliers = (role: OperationalRole): boolean => role === 'Admin' || role === 'General Manager' || role === 'Finance';
+export const canDeleteSupplier = (role: OperationalRole): boolean => role === 'Admin' || role === 'General Manager';
 
 // Finance can see what was issued; the people who run the store and the kitchen issue and close it
 export const canIssueStock = (role: OperationalRole): boolean => role !== 'Finance' && canAccess(role, 'issuing');

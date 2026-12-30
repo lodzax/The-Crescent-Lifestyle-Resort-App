@@ -430,7 +430,7 @@ export const INITIAL_STAFF: StaffSchedule[] = [
   { id: 'S002', staffName: 'Marcus Vance', role: 'Senior Concierge', department: 'Reception', shiftDate: '2026-06-19', shiftType: 'Morning (06:00 - 14:00)', phoneNumber: '+1 (555) 902-1256', hourlyRateUSD: 22.00, hoursLogged: 8, syncStatus: 'Synced' },
   { id: 'S003', staffName: 'Chef Alejandro Ramos', role: 'Executive Head Chef', department: 'Kitchen & Restaurant', shiftDate: '2026-06-19', shiftType: 'Afternoon (14:00 - 22:00)', phoneNumber: '+1 (555) 303-9182', hourlyRateUSD: 45.00, hoursLogged: 6, syncStatus: 'Synced' },
   { id: 'S004', staffName: 'Penelope Chen', role: 'Fine Art Photographer / Liaison', department: 'Marketing & Media', shiftDate: '2026-06-19', shiftType: 'Morning (06:00 - 14:00)', phoneNumber: '+1 (555) 440-1092', hourlyRateUSD: 28.00, hoursLogged: 8, syncStatus: 'Synced' },
-  { id: 'S005', staffName: 'David Kiptoo', role: 'Beverage Director & Lead Barista', department: 'Cafe & Lounge', shiftDate: '2026-06-19', shiftType: 'Afternoon (14:00 - 22:00)', phoneNumber: '+254 700 112233', hourlyRateUSD: 20.00, hoursLogged: 4, syncStatus: 'Synced' },
+  { id: 'S005', staffName: 'David Kiptoo', role: 'Beverage Director & Lead Barista', department: 'Cafe Bar', shiftDate: '2026-06-19', shiftType: 'Afternoon (14:00 - 22:00)', phoneNumber: '+254 700 112233', hourlyRateUSD: 20.00, hoursLogged: 4, syncStatus: 'Synced' },
   { id: 'S006', staffName: 'Harlan Coben', role: 'Master Butcher', department: 'The Crescent Butchery', shiftDate: '2026-06-19', shiftType: 'Morning (06:00 - 14:00)', phoneNumber: '+1 (555) 606-2525', hourlyRateUSD: 26.00, hoursLogged: 8, syncStatus: 'Synced' }
 ];
 

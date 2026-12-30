@@ -27,6 +27,7 @@ import InventoryImport from './InventoryImport';
 
 interface InventoryProps {
   inventory: InventoryItem[];
+  registeredSuppliers?: string[]; // active suppliers in the supplier register
   orders?: POSOrder[];
   role: OperationalRole;
   onUpdateStock: (id: string, amount: number) => void;
@@ -90,6 +91,7 @@ const when = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: '
 
 export default function Inventory({ 
   inventory, 
+  registeredSuppliers = [],
   orders = [],
   role, 
   onUpdateStock, 
@@ -532,11 +534,13 @@ export default function Inventory({
             <label className="text-xs font-bold text-slate-500 block font-bold">Supply Source Partner Vendor</label>
             <input 
               type="text" 
+              list="inventory-suppliers"
               value={supplier} 
               onChange={e => setSupplier(e.target.value)}
               placeholder="e.g. Kobe Selections Ltd" 
               className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-205 focus:outline-none bg-slate-50/50"
             />
+            <datalist id="inventory-suppliers">{Array.from(new Set([...registeredSuppliers, ...inventory.map(i => i.supplier)].filter(Boolean))).sort().map(n => <option key={n} value={n} />)}</datalist>
           </div>
 
           <div className="flex justify-end gap-2 pt-1">

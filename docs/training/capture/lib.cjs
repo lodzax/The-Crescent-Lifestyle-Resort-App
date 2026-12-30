@@ -122,7 +122,7 @@ function step(name, body) {
       await browser.close();
     }
     console.log(`${name} done`);
-  })().catch(e => { console.error(`${name} FAILED:`, e.message.split('\n').slice(0, 4).join('\n')); process.exit(1); });
+  })().catch(e => { console.error(`${name} FAILED:`, (e.message || String(e)).split('\n').filter(l => l.trim()).slice(0, 6).join('\n') || e.stack); if (process.env.CAPTURE_DEBUG) console.error(e); process.exit(1); });
 }
 
 module.exports = { BASE, creds, launch, newPage, login, logout, tab, shot, mark, unmark, step };

@@ -394,7 +394,7 @@ export default function POS({ company,
   const selectCls = (active: boolean) =>
     `text-sm py-2 px-2.5 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-orange-300 ${active ? 'border-orange-400 bg-orange-50 text-orange-700 font-medium' : 'border-slate-200 bg-white text-slate-700'}`;
 
-  const availableWaiters = staff.filter(s => s.department.includes('Kitchen') || s.department.includes('Cafe') || s.department.includes('Butchery') || s.department.includes('Reception'));
+  const availableWaiters = staff.filter(s => s.department.includes('Kitchen') || s.department.includes('Cafe') || s.department.includes('Butchery') || s.department.includes('Reception') || s.department.includes('Entrance') || s.department.includes('Conferences'));
   const effectiveWaiter = availableWaiters.some(s => s.id === selectedWaiter) ? selectedWaiter : availableWaiters[0]?.id || 'Unassigned';
 
   // Cart operations

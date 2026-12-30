@@ -76,6 +76,8 @@ the data the previous ones left:
 | `09-manager-views.cjs` | General Manager | Dashboard, transactions, Z-reports, analytics, reports, audit logs |
 | `10-expenses.cjs` | Finance, General Manager | Expenses: capture, edit, filters, totals, delete and role limits (the step also checks them and fails if one is wrong) |
 | `11-stock-issuing.cjs` | General Manager, Finance, Chef | Inventory selling price, View/Update, bulk selling price, and Stock Issuing to the Kitchen and Cafe Bar (the step checks the rules and fails if one is wrong) |
+| `12-stock-reports.cjs` | General Manager, Finance | The Stock Issuing and Stock Usage and Wastage reports: figures checked in the Excel download, preview and PDF (fails if one is wrong) |
+| `13-suppliers.cjs` | General Manager, Chef/Kitchen, Receptionist | Supplier Management: register, rename (stock items follow), deactivate, delete rules, role rules on the server, and the roster wing options (fails if one is wrong) |
 
 `lib.cjs` holds the shared helpers: signing in and out, opening a page from the menu, taking a screenshot, and
 `mark()`, which draws the red outline around the button the guide tells the trainee to press.

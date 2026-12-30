@@ -82,6 +82,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 | Inventory | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
 | Goods Receiving | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
 | Stock Issuing ⁴ | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
+| Suppliers ⁵ | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
 | Staff Roster | ✓ | ✓ ² | ✓ | | | | | ✓ |
 | Billing | ✓ | ✓ | ✓ | | | | | ✓ |
 | Quotations | ✓ | ✓ | ✓ | | | | | ✓ |
@@ -97,6 +98,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 ² Only Admins and General Managers can log shifts and enter hours worked; the others can only view the roster.
 ³ Finance can capture and edit expenses; only Admins and General Managers can delete one.
 ⁴ Finance can see what was issued; Admin, General Manager, Chef/Kitchen and Butcher/Cafe can also issue stock and close issues.
+⁵ Admin, General Manager and Finance keep the register; Chef/Kitchen and Butcher/Cafe can look suppliers up. Only Admins and General Managers can delete a supplier.
 
 Other rules worth telling trainees early:
 
@@ -606,6 +608,31 @@ When the shift or the batch is finished, **close** the issue:
 - Issuing needs a connection to the server, like Goods Receiving: a client computer that is **Offline** cannot issue
   stock ([2.9](#29-when-the-server-cannot-be-reached)).
 
+### 5.5 Supplier Management
+
+**Who:** Admin, General Manager and Finance keep the register. Chef/Kitchen and Butcher/Cafe can look suppliers up.
+
+**Suppliers** (under Operations) is the register of the companies that supply the resort: who to call, what they supply
+and the payment terms agreed.
+
+1. Under **Register a supplier**, enter the **Supplier name**, choose what they supply, the **Payment terms** and
+   the contact details, then press **Register supplier**. Names are unique, so a name already in the register is refused.
+2. Names already used on stock items or deliveries but not yet in the register are listed under **Not yet registered**.
+   Press **Register** beside one to start its form with the name filled in.
+3. The table shows each supplier's stock items (with how many are low), deliveries and the value received. Search, or
+   filter by category and status, and **Export CSV** saves the list.
+
+![Supplier Management](images/suppliers.png)
+
+- **View** shows the supplier's details, the stock items they supply and their latest deliveries.
+- **Edit** changes the details. If you rename a supplier, its stock items take the new name and the old name is kept, so
+  earlier deliveries still count.
+- **Deactivate** marks a supplier you no longer use. Its history stays, and the supplier is no longer suggested when you add
+  stock or record a delivery.
+- **Delete** is for a supplier registered by mistake. A supplier with stock items or deliveries cannot be deleted; deactivate
+  it instead.
+- Registering, editing and deleting are written to the audit log, and need a connection to the server.
+
 ---
 
 ## Module 6: Billing and finance
@@ -662,13 +689,20 @@ and the consolidated revenue reports.
 3. Press **View** to read it on screen, **PDF** to download it, or **Excel** for a spreadsheet.
 
 Reports cover revenue, departments, POS terminals, sales (with voids, returns and payment methods), Z-reports,
-invoices, quotations, bookings, stock, goods received and the staff roster with hours.
+invoices, quotations, bookings, stock, goods received, stock issuing and the staff roster with hours.
+
+**Stock reports.** Under **Stock** there are two reports on stock issued to the Kitchen and Cafe Bar ([5.4](#54-issuing-stock-to-the-kitchen-and-cafe-bar)). Choose a **Destination** to narrow either one to the Kitchen or the Cafe Bar.
+
+- **Stock Issuing** lists every issue in the period (who collected it, its status and cost) with its items, and totals the cost issued, used and wasted for each destination.
+- **Stock Usage and Wastage** shows, by item and over time, what was used and what was wasted, with the percentage wasted. Only **closed** issues are counted, because stock that is still out has not yet been recorded as used, returned or wasted. Close issues first for complete figures.
 
 ![Reports](images/reports.png)
 
 ![The Sales Report](images/report-sales.png)
 
 ![The Z-Report Summary](images/report-z-summary.png)
+
+![The Stock Usage and Wastage Report](images/report-stock-usage.png)
 
 ### 6.5 Expenses
 
@@ -721,7 +755,8 @@ Use **Expenses** to record what the resort spends and to see where the money goe
 
 1. Go to **Staff Roster** and press **Log Shift**.
 2. Enter the **Staff Legal Name**, **Duty / Desig Role**, **Operational Wing** (department), **Shift Segment**,
-   **Emergency Mobile** and **Base Hourly Rate (USD)**.
+   **Emergency Mobile** and **Base Hourly Rate (USD)**. The wings are Reception, Kitchen & Restaurant, Events &
+   Weddings, Cafe Bar, The Crescent Butchery, Entrance Gate and Conferences.
 3. Press **Commit Roster Row**.
 
 ![Logging a shift](images/roster-form.png)
@@ -902,6 +937,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Sells on their terminal and closes the session
 - [ ] Checks stock levels and records a delivery
 - [ ] Issues stock to the Cafe Bar and closes the issue
+- [ ] Looks up a supplier's contact and payment terms in Suppliers
 
 **Butler/Events**
 
@@ -914,9 +950,11 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Reviews Z-reports and follows up Short and Over
 - [ ] Runs, views and downloads reports for a period
 - [ ] Captures an expense, finds it again with the filters, and reads the totals by category and month
+- [ ] Runs the Stock Issuing and Stock Usage and Wastage reports for a month, and knows why open issues are left out of usage
 
 **General Manager**
 
+- [ ] Registers a supplier, renames one, and knows why a supplier with deliveries is deactivated, not deleted
 - [ ] Logs a shift and enters hours
 - [ ] Processes a return and a void with a reason
 - [ ] Reads Transactions and Audit Logs

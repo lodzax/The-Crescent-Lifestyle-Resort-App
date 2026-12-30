@@ -93,6 +93,27 @@ export interface GoodsReceipt {
   timestamp: string;
 }
 
+// A company that supplies stock or services. Stock items and deliveries name their supplier as text; the register holds
+// the contact details and terms. The server numbers nothing here but keeps names unique and tracks renames.
+export interface Supplier {
+  id: string;
+  name: string;
+  category: string;
+  contactPerson: string;
+  phone: string;
+  email: string;
+  address: string;
+  taxNumber: string;
+  paymentTerms: string;
+  notes: string;
+  status: 'Active' | 'Inactive';
+  formerNames?: string[]; // filled in by the server when the supplier is renamed
+  createdBy: string; // filled in by the server
+  timestamp: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
 export type ExpenseStatus = 'Pending' | 'Approved' | 'Paid';
 
 // One item of company spending, captured by management. Expenses are recorded in US dollars as the book value

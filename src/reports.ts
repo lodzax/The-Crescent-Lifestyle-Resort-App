@@ -1,4 +1,5 @@
-import { BillingInvoice, GoodsReceipt, GuestBooking, InventoryItem, POSOrder, PosSession, Quotation, StaffSchedule } from './types';
+import { BillingInvoice, GoodsReceipt, GuestBooking, InventoryItem, POSOrder, PosSession, Quotation, StaffSchedule, StockIssue } from './types';
+import { ISSUE_DESTINATIONS, issueFigures, usedQuantity } from './stockIssues';
 import { Block, Cell, Column, Report, Series, money } from './reportPdf';
 import { cashEntries, daysBetween, revenueEntries, SERVICES } from './revenue';
 import { localDay, netOrders, saleAmounts, saleState, terminalOf, TERMINALS } from './sales';
@@ -16,6 +17,7 @@ export interface ReportData {
   sessions: PosSession[];
   quotations: Quotation[];
   staff: StaffSchedule[];
+  stockIssues?: StockIssue[]; // issues of stock to the Kitchen and Cafe Bar
 }
 
 export interface Period { from: string; to: string } // yyyy-mm-dd, '' for open ended
@@ -442,6 +444,83 @@ export function goodsReceivedReport(data: ReportData, p: Period): Report {
   ], true);
 }
 
+// ---------- stock issuing ----------
+
+const issuesIn = (data: ReportData, p: Period, destination: string) =>
+  (data.stockIssues || []).filter(i => inside(i.date, p) && (destination === 'All' || i.destination === destination)).sort((a, b) => b.date.localeCompare(a.date) || b.issueNumber.localeCompare(a.issueNumber));
+
+export function stockIssuingReport(data: ReportData, p: Period, focus: string): Report {
+  const list = issuesIn(data, p, focus);
+  const figures = list.map(i => ({ i, f: issueFigures(i) }));
+  const closed = figures.filter(x => x.i.status === 'Closed');
+  const issued = sum(figures, x => x.f.issuedUSD);
+  const wasted = sum(closed, x => x.f.wastedUSD);
+  const closedIssued = sum(closed, x => x.f.issuedUSD);
+  const destinations = (focus === 'All' ? ISSUE_DESTINATIONS : [focus]) as string[];
+  return report(`Stock Issuing Report${focus === 'All' ? '' : `: ${focus}`}`, p, [
+    { type: 'kpis', items: [
+      { label: 'Issues', value: String(list.length), note: `${list.filter(i => i.status === 'Open').length} still open` },
+      { label: 'Cost issued', value: usd(issued) },
+      { label: 'Used (closed issues)', value: usd(sum(closed, x => x.f.usedUSD)) },
+      { label: 'Wasted (closed issues)', value: usd(wasted), note: closedIssued ? `${share(wasted, closedIssued).toFixed(1)}% of what was issued` : undefined },
+    ] },
+    { type: 'table', title: 'By destination', columns: [col('Destination', 30), col('Issues', 12, 'count'), col('Open', 12, 'count'), col('Issued', 20, 'money'), col('Returned', 20, 'money'), col('Wasted', 20, 'money'), col('Used', 20, 'money')],
+      rows: destinations.map(d => {
+        const own = figures.filter(x => x.i.destination === d);
+        const done = own.filter(x => x.i.status === 'Closed');
+        return [d, own.length, own.filter(x => x.i.status === 'Open').length, sum(own, x => x.f.issuedUSD), sum(done, x => x.f.returnedUSD), sum(done, x => x.f.wastedUSD), sum(done, x => x.f.usedUSD)];
+      }),
+      total: ['Total', list.length, list.filter(i => i.status === 'Open').length, issued, sum(closed, x => x.f.returnedUSD), wasted, sum(closed, x => x.f.usedUSD)] },
+    { type: 'table', title: 'Issues', sheet: 'Issues', columns: [col('Date', 20), col('Issue', 24), col('To', 18), col('For', 28), col('Collected by', 28), col('Issued by', 28), col('Status', 14), col('Cost issued', 20, 'money'), col('Wasted', 18, 'money')],
+      rows: figures.map(({ i, f }) => [day(i.date), i.issueNumber, i.destination, i.purpose, i.collectedBy, i.issuedBy, i.status, f.issuedUSD, i.status === 'Closed' ? f.wastedUSD : 0]),
+      total: ['Total', '', '', '', '', '', '', issued, wasted] },
+    { type: 'table', title: 'Items issued', sheet: 'Items', columns: [col('Date', 20), col('Issue', 24), col('To', 18), col('Item', 38), col('Issued', 14, 'count'), col('Returned', 14, 'count'), col('Wasted', 14, 'count'), col('Used', 14, 'count'), col('Unit', 12), col('Unit cost', 16, 'money'), col('Cost issued', 18, 'money')],
+      rows: list.flatMap(i => i.items.map(l => [day(i.date), i.issueNumber, i.destination, l.name, l.quantity, i.status === 'Closed' ? l.returned : '', i.status === 'Closed' ? l.wasted : '', i.status === 'Closed' ? usedQuantity(l) : '', l.unit, l.unitCostUSD, cents(l.quantity * l.unitCostUSD)])),
+      total: ['Total', '', '', '', '', '', '', '', '', '', issued] },
+    { type: 'note', text: 'Used and wasted are known once an issue is closed. Open issues count as issued only.' },
+  ], true);
+}
+
+export function stockUsageReport(data: ReportData, p: Period, focus: string): Report {
+  const list = issuesIn(data, p, focus);
+  const closed = list.filter(i => i.status === 'Closed');
+  const lines = closed.flatMap(i => i.items.map(l => ({ ...l, date: i.date, destination: i.destination })));
+  const byItem = group(lines, l => l.inventoryId).map(([, own]) => {
+    const first = own[0];
+    const qty = (f: (l: typeof first) => number) => Math.round(own.reduce((s, l) => s + f(l), 0) * 10) / 10;
+    const issued = qty(l => l.quantity), wasted = qty(l => l.wasted);
+    return {
+      name: first.name, sku: first.sku, unit: first.unit, issued, returned: qty(l => l.returned), wasted, used: qty(l => usedQuantity(l)),
+      wastePct: share(wasted, issued), usedUSD: sum(own, l => usedQuantity(l) * l.unitCostUSD), wastedUSD: sum(own, l => l.wasted * l.unitCostUSD),
+    };
+  }).sort((a, b) => b.wastedUSD - a.wastedUSD || b.usedUSD - a.usedUSD);
+  const usedUSD = sum(byItem, i => i.usedUSD);
+  const wastedUSD = sum(byItem, i => i.wastedUSD);
+  const wasteful = byItem.filter(i => i.wastedUSD > 0).slice(0, 8);
+  const { list: bucketList } = buckets(p, closed.map(i => i.date));
+  const per = (pick: (i: StockIssue) => number) => bucketList.map(b => sum(closed.filter(i => b.has(i.date)), pick));
+  return report(`Stock Usage and Wastage Report${focus === 'All' ? '' : `: ${focus}`}`, p, [
+    { type: 'kpis', items: [
+      { label: 'Closed issues', value: String(closed.length), note: `${list.length - closed.length} still open, not counted` },
+      { label: 'Cost used', value: usd(usedUSD) },
+      { label: 'Cost wasted', value: usd(wastedUSD), note: usedUSD + wastedUSD ? `${share(wastedUSD, usedUSD + wastedUSD).toFixed(1)}% of what was used or wasted` : undefined },
+    ] },
+    ...(wasteful.length ? [{ type: 'chart' as const, chart: 'ranking' as const, title: 'Cost wasted by item', labels: wasteful.map(i => i.name), series: [{ name: 'Wasted', values: wasteful.map(i => i.wastedUSD) }] }] : []),
+    ...(closed.length ? [{ type: 'chart' as const, chart: 'grouped' as const, title: 'Cost used and wasted over time', labels: bucketList.map(b => b.label), series: [
+      { name: 'Used', values: per(i => issueFigures(i).usedUSD) }, { name: 'Wasted', values: per(i => issueFigures(i).wastedUSD) }] }] : []),
+    { type: 'table', title: 'By item', sheet: 'By item', columns: [col('Item', 38), col('Code', 22), col('Unit', 12), col('Issued', 14, 'count'), col('Returned', 14, 'count'), col('Wasted', 14, 'count'), col('Used', 14, 'count'), col('Wasted %', 14, 'percent'), col('Cost used', 18, 'money'), col('Cost wasted', 18, 'money')],
+      rows: byItem.map(i => [i.name, i.sku, i.unit, i.issued, i.returned, i.wasted, i.used, i.wastePct, i.usedUSD, i.wastedUSD]),
+      total: ['Total', '', '', '', '', '', '', '', usedUSD, wastedUSD] },
+    { type: 'table', title: 'By destination', columns: [col('Destination', 30), col('Closed issues', 16, 'count'), col('Cost used', 20, 'money'), col('Cost wasted', 20, 'money'), col('Wasted %', 16, 'percent')],
+      rows: ((focus === 'All' ? ISSUE_DESTINATIONS : [focus]) as string[]).map(d => {
+        const own = closed.filter(i => i.destination === d);
+        const u = sum(own, i => issueFigures(i).usedUSD), w = sum(own, i => issueFigures(i).wastedUSD);
+        return [d, own.length, u, w, share(w, u + w)];
+      }) },
+    { type: 'note', text: 'Only closed issues are counted: stock that is still out has not yet been recorded as used, returned or wasted.' },
+  ], true);
+}
+
 export function zSummaryReport(data: ReportData, p: Period): Report {
   const list = data.sessions.filter(s => s.report && inside(localDay(s.report.closedAt), p)).sort((a, b) => b.report!.closedAt.localeCompare(a.report!.closedAt));
   const net = sum(list, s => s.report!.totals.netUSD);
@@ -490,7 +569,7 @@ export function rosterReport(data: ReportData, p: Period): Report {
 export interface ReportType {
   id: string;
   name: string;
-  group: 'Revenue' | 'Departments and sales' | 'Records';
+  group: 'Revenue' | 'Departments and sales' | 'Stock' | 'Records';
   description: string;
   focus?: { label: string; options: string[] };
   build: (data: ReportData, p: Period, focus: string) => Report;
@@ -503,6 +582,8 @@ export const REPORT_TYPES: ReportType[] = [
   { id: 'pos', name: 'Point of Sale Analytics', group: 'Departments and sales', description: 'Net sales, trend, payments, items and cashiers for each terminal.', focus: { label: 'Point of sale', options: TERMINALS }, build: posReport },
   { id: 'sales', name: 'Sales Report', group: 'Departments and sales', description: 'Every receipt with voids, returns and payment method.', build: (d, p) => salesReport(d.orders.filter(o => inside(localDay(o.timestamp), p)), p) },
   { id: 'zsummary', name: 'Z-Report Summary', group: 'Departments and sales', description: 'Closed POS sessions and their cash differences.', build: zSummaryReport },
+  { id: 'issuing', name: 'Stock Issuing', group: 'Stock', description: 'Stock issued to the Kitchen and Cafe Bar: each issue, its items and cost, with returns and waste.', focus: { label: 'Destination', options: ISSUE_DESTINATIONS }, build: stockIssuingReport },
+  { id: 'usage', name: 'Stock Usage and Wastage', group: 'Stock', description: 'What the Kitchen and Cafe Bar used and wasted, by item and over time (closed issues).', focus: { label: 'Destination', options: ISSUE_DESTINATIONS }, build: stockUsageReport },
   { id: 'billing', name: 'Billing and Invoices', group: 'Records', description: 'Invoices raised, paid and outstanding.', build: billingReport },
   { id: 'quotations', name: 'Quotations', group: 'Records', description: 'Quotations raised and accepted.', build: quotationsReport },
   { id: 'bookings', name: 'Bookings', group: 'Records', description: 'Bookings in the period with value and payments.', build: bookingsReport },

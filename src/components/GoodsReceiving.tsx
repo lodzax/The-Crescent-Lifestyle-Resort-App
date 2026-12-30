@@ -8,6 +8,7 @@ interface Props {
   inventory: InventoryItem[];
   receipts: GoodsReceipt[];
   onReceive: (receipt: GoodsReceipt) => void;
+  registered?: string[]; // active suppliers in the supplier register
 }
 
 interface Line { key: string; inventoryId: string; quantity: string; unitCost: string }
@@ -16,7 +17,7 @@ const newLine = (): Line => ({ key: uid('L'), inventoryId: '', quantity: '', uni
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default function GoodsReceiving({ inventory, receipts, onReceive }: Props) {
+export default function GoodsReceiving({ inventory, receipts, onReceive, registered = [] }: Props) {
   const [supplier, setSupplier] = useState('');
   const [reference, setReference] = useState('');
   const [receivedDate, setReceivedDate] = useState(today);
@@ -28,7 +29,7 @@ export default function GoodsReceiving({ inventory, receipts, onReceive }: Props
   const [openId, setOpenId] = useState('');
 
   const items = [...inventory].sort((a, b) => a.name.localeCompare(b.name));
-  const suppliers = Array.from(new Set(inventory.map(i => i.supplier).concat(receipts.map(r => r.supplier)).filter(Boolean))).sort();
+  const suppliers = Array.from(new Set(registered.concat(inventory.map(i => i.supplier), receipts.map(r => r.supplier)).filter(Boolean))).sort();
   const total = lines.reduce((sum, l) => sum + (Number(l.quantity) || 0) * (Number(l.unitCost) || 0), 0);
 
   const setLine = (key: string, patch: Partial<Line>) => {

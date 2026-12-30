@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ROSTER_WINGS, currentWingName } from '../wings';
 import Pagination, { usePagination } from './Pagination';
 import { 
   Plus, 
@@ -110,8 +111,8 @@ export default function Scheduling({
   // Live search & filters (same pattern as the Dashboard roster):
   // Department, Shift (stands in for Facility/Suite) and Sync status
   const departments = Array.from(new Set([
-    'Reception', 'Kitchen & Restaurant', 'Events & Weddings', 'Cafe & Lounge', 'The Crescent Butchery',
-    ...staff.map(s => s.department)
+    ...ROSTER_WINGS.map(w => w.value),
+    ...staff.map(s => currentWingName(s.department))
   ])).sort();
   const shiftOptions = Array.from(new Set(
     staff.filter(s => activeSegment === 'ALL' || s.department === activeSegment).map(s => s.shiftType)
@@ -210,11 +211,7 @@ export default function Scheduling({
                 onChange={e => setDept(e.target.value)}
                 className="w-full text-sm px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:outline-none"
               >
-                <option value="Reception">Reception (Check-Ins)</option>
-                <option value="Kitchen & Restaurant">Kitchen & Restaurant (Dining Room)</option>
-                <option value="Events & Weddings">Events & Weddings Team</option>
-                <option value="Cafe & Lounge">Cafe & Lounge (Brewing)</option>
-                <option value="The Crescent Butchery">The Crescent Butchery Retail</option>
+                {ROSTER_WINGS.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
               </select>
             </div>
           </div>

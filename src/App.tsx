@@ -33,7 +33,7 @@ import { motion, AnimatePresence } from 'motion/react';
 // Import Types
 import { 
   GuestBooking, 
-  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, StockIssue, 
+  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, StockIssue, Supplier, 
   POSItem, 
   POSOrder, 
   StaffSchedule, 
@@ -74,6 +74,7 @@ import GoodsReceiving from './components/GoodsReceiving';
 import Quotations from './components/Quotations';
 import Expenses from './components/Expenses';
 import StockIssuing from './components/StockIssuing';
+import Suppliers from './components/Suppliers';
 import { PriceChange, newSellingPrice } from './stockIssues';
 import Sales from './components/Sales';
 import Transactions from './components/Transactions';
@@ -87,13 +88,13 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', expenses: 'Expenses', issuing: 'Stock Issuing', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', expenses: 'Expenses', issuing: 'Stock Issuing', suppliers: 'Suppliers', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
 const COLLECTION_FOR: Record<string, Collection> = {
   crescent_bookings: 'bookings', crescent_inventory: 'inventory', crescent_pos_items: 'posItems', crescent_orders: 'orders',
-  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations', crescent_expenses: 'expenses', crescent_stock_issues: 'stockIssues',
+  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations', crescent_expenses: 'expenses', crescent_stock_issues: 'stockIssues', crescent_suppliers: 'suppliers',
 };
 const POLL_MS = 3000;
 const TIMEOUT_NOTICE = 'You were signed out because of inactivity. Please sign in again.';
@@ -126,6 +127,7 @@ export default function App() {
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [stockIssues, setStockIssues] = useState<StockIssue[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [posSessions, setPosSessions] = useState<PosSession[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
   // Sales less voids and returns
@@ -167,6 +169,7 @@ export default function App() {
     setGoodsReceipts(c.goodsReceived);
     setQuotations(c.quotations);
     setStockIssues(c.stockIssues || []);
+    setSuppliers(c.suppliers || []);
     setExpenses(c.expenses || []); // a copy saved by an older version of the app has none
     setPosSessions(c.posSessions);
     setUsers(s.users);
@@ -398,6 +401,16 @@ export default function App() {
     const updated = isNew ? [expense, ...expenses] : expenses.map(e => e.id === expense.id ? expense : e);
     setExpenses(updated);
     persistState('crescent_expenses', updated);
+  };
+  // The server records who registered a supplier, keeps names unique, and carries a rename over to the stock items
+  const handleSaveSupplier = (supplier: Supplier, isNew: boolean) => {
+    const updated = isNew ? [supplier, ...suppliers] : suppliers.map(s => s.id === supplier.id ? supplier : s);
+    setSuppliers(updated);
+    persistState('crescent_suppliers', updated);
+  };
+  const handleDeleteSupplier = (supplier: Supplier) => {
+    setSuppliers(prev => prev.filter(s => s.id !== supplier.id));
+    syncRef.current?.remove('suppliers', supplier.id);
   };
   const handleDeleteExpense = (expense: Expense) => {
     setExpenses(prev => prev.filter(e => e.id !== expense.id));
@@ -1221,6 +1234,7 @@ export default function App() {
                 {activeTab === 'inventory' && (
                   <Inventory 
                     inventory={inventory}
+                    registeredSuppliers={suppliers.filter(s => s.status === 'Active').map(s => s.name)}
                     orders={liveOrders}
                     role={currentRole}
                     onUpdateStock={handleUpdateStock}
@@ -1241,11 +1255,15 @@ export default function App() {
                 )}
 
                 {activeTab === 'receiving' && (
-                  <GoodsReceiving inventory={inventory} receipts={goodsReceipts} onReceive={handleReceiveGoods} />
+                  <GoodsReceiving inventory={inventory} receipts={goodsReceipts} registered={suppliers.filter(s => s.status === 'Active').map(s => s.name)} onReceive={handleReceiveGoods} />
                 )}
 
                 {activeTab === 'quotations' && (
                   <Quotations quotations={quotations} menu={posItems} company={company} onSave={handleSaveQuotation} />
+                )}
+
+                {activeTab === 'suppliers' && (
+                  <Suppliers suppliers={suppliers} inventory={inventory} receipts={goodsReceipts} role={currentRole} onSave={handleSaveSupplier} onDelete={handleDeleteSupplier} />
                 )}
 
                 {activeTab === 'expenses' && (
@@ -1279,12 +1297,12 @@ export default function App() {
                 )}
 
                 {activeTab === 'reports' && (
-                  <Reports data={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, sessions: posSessions, quotations, staff }} company={company} />
+                  <Reports data={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, sessions: posSessions, quotations, staff, stockIssues }} company={company} />
                 )}
 
                 {activeTab === 'analytics' && (
                   <Analytics 
-                    reportData={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, sessions: posSessions, quotations, staff }}
+                    reportData={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, sessions: posSessions, quotations, staff, stockIssues }}
                     company={company}
                     revenueTrend={revenueTrend}
                     invoices={invoices}

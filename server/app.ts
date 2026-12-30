@@ -3,12 +3,13 @@ import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordColumns, write } from './db';
-import { ALL_ROLES, canAccess, canDeleteExpense, canDeleteInventory, canIssueStock, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
+import { ALL_ROLES, canAccess, canDeleteExpense, canDeleteInventory, canDeleteSupplier, canManageSuppliers, canIssueStock, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
 import { expenseChanges, expenseProblem } from '../src/expenses';
+import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
-import { BillingInvoice, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockIssue } from '../src/types';
+import { BillingInvoice, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockIssue, Supplier } from '../src/types';
 import { TILL_CURRENCIES } from '../src/saleMoney';
 import { buildZReport } from '../src/zReport';
 import { DEFAULT_COMPANY } from '../src/company';
@@ -113,6 +114,30 @@ async function nextQuoteNumber(c: PoolConnection): Promise<string> {
 }
 
 // Numbered from a counter that is never reused, so deleting an expense does not free its number for the next one
+// The supplier register: names are unique, a rename carries over to the stock items, and a supplier with stock items or
+// deliveries cannot be deleted (mark it Inactive instead).
+async function suppliersOf(c: PoolConnection): Promise<Supplier[]> {
+  const [rows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'suppliers'");
+  return rows.map(r => JSON.parse(r.data));
+}
+
+async function checkSupplierChange(c: PoolConnection, user: SessionUser, type: string, op: Op) {
+  if (!canAccess(user.role, 'suppliers') || !canManageSuppliers(user.role)) throw new HttpError(403, 'Your role cannot change the supplier register.');
+  if (type === 'delete') {
+    if (!canDeleteSupplier(user.role)) throw new HttpError(403, 'Only an Admin or General Manager can delete a supplier.');
+    const [rows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'suppliers' AND id = ?", [op.id]);
+    if (!rows[0]) return;
+    const names = namesOf(JSON.parse(rows[0].data));
+    const [used] = await c.query<RowDataPacket[]>(
+      "SELECT collection, COUNT(*) AS n FROM records WHERE collection IN ('inventory', 'goodsReceived') AND LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(data, '$.supplier')))) IN (?) GROUP BY collection", [names]);
+    if (used.length) throw new HttpError(409, 'This supplier has stock items or deliveries on record. Mark it Inactive instead of deleting it.');
+    return;
+  }
+  const problem = supplierProblem(op.data);
+  if (problem) throw new HttpError(400, problem);
+  if (nameTaken(await suppliersOf(c), op.data.name, type === 'update' ? op.id : undefined)) throw new HttpError(409, `A supplier called "${op.data.name.trim()}" is already registered.`);
+}
+
 async function nextExpenseNumber(c: PoolConnection): Promise<string> {
   await c.query("INSERT INTO meta (k, v) VALUES ('expenseSeq', 1) ON DUPLICATE KEY UPDATE v = v + 1");
   const [[row]] = await c.query<RowDataPacket[]>("SELECT v FROM meta WHERE k = 'expenseSeq'");
@@ -489,10 +514,11 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       if (problem) throw new HttpError(400, problem);
     }
   }
+  if (collection === 'suppliers') await checkSupplierChange(c, user, type, op);
   if (collection === 'stockIssues' && !canIssueStock(user.role)) throw new HttpError(403, 'Your role cannot issue stock.');
   if (collection === 'inventory' && type !== 'delete') checkInventoryFields(op.data);
   if (collection === 'posSessions') throw new HttpError(403, 'POS sessions are opened and closed from the Point of Sale.');
-  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted' && collection !== 'inventory' && collection !== 'expenses') throw new HttpError(403, 'These records cannot be deleted.');
+  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted' && collection !== 'inventory' && collection !== 'expenses' && collection !== 'suppliers') throw new HttpError(403, 'These records cannot be deleted.');
   if (type === 'delete' && collection === 'inventory') await checkInventoryDelete(c, user, id);
   if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived')) throw new HttpError(403, 'History records cannot be edited.');
   if (collection === 'posItems' || collection === 'posDeleted') await checkMenuChange(c, user, op);
@@ -514,6 +540,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     }
     if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
     if (collection === 'stockIssues') doc = await issueStock(c, user, doc);
+    if (collection === 'suppliers') doc = { ...doc, name: doc.name.trim(), formerNames: undefined, createdBy: user.name, timestamp: new Date().toISOString(), updatedBy: undefined, updatedAt: undefined };
     if (collection === 'expenses') {
       doc = { ...doc, expenseNumber: await nextExpenseNumber(c), capturedBy: user.name, timestamp: new Date().toISOString(), updatedBy: undefined, updatedAt: undefined };
     }
@@ -525,6 +552,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       if (collection === 'posDeleted') return;
       throw new HttpError(409, 'A record with the same reference was just created on another computer.');
     }
+    if (collection === 'suppliers') await audit(c, user, 'Create Supplier', `Registered ${doc.name} (${doc.category}, ${doc.paymentTerms}, ${doc.status})`, 'Procurement');
     if (collection === 'expenses') await audit(c, user, 'Create Expense', `Captured ${expenseLine(doc)}`, 'Finance');
     return;
   }
@@ -533,6 +561,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   const row = rows[0];
   if (type === 'delete') {
     await c.query('DELETE FROM records WHERE collection = ? AND id = ?', [collection, id]);
+    if (collection === 'suppliers' && row) await audit(c, user, 'Delete Supplier', `Deleted ${JSON.parse(row.data).name}`, 'Procurement');
     if (collection === 'expenses' && row) await audit(c, user, 'Delete Expense', `Deleted ${expenseLine(JSON.parse(row.data))}`, 'Finance');
     return;
   }
@@ -563,9 +592,28 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   if (collection === 'quotations') next = { ...next, quoteNumber: current.quoteNumber, createdBy: current.createdBy, timestamp: current.timestamp };
   if (collection === 'inventory' && !(Number(next.stock) >= 0)) throw new HttpError(400, 'Stock cannot be negative.');
   if (collection === 'stockIssues') next = await closeIssue(c, user, current, next);
+  if (collection === 'suppliers') {
+    const name = next.name.trim();
+    const renamed = nameKey(name) !== nameKey(current.name) || name !== current.name;
+    const former: string[] = Array.from(new Set([...(current.formerNames || []), ...(renamed ? [current.name] : [])])).filter((n: string) => nameKey(n) !== nameKey(name));
+    next = { ...next, name, formerNames: former.length ? former : undefined, createdBy: current.createdBy, timestamp: current.timestamp, updatedBy: user.name, updatedAt: new Date().toISOString() };
+    if (renamed) {
+      // Stock items name their supplier as text, so they follow the new name
+      const [items] = await c.query<RowDataPacket[]>("SELECT id, data FROM records WHERE collection = 'inventory'");
+      const old = new Set(namesOf(current));
+      for (const item of items) {
+        const doc = JSON.parse(item.data);
+        if (old.has(nameKey(doc.supplier))) await c.query("UPDATE records SET data = ?, version = version + 1 WHERE collection = 'inventory' AND id = ?", [JSON.stringify({ ...doc, supplier: name }), item.id]);
+      }
+    }
+  }
   if (collection === 'expenses') next = { ...next, expenseNumber: current.expenseNumber, capturedBy: current.capturedBy, timestamp: current.timestamp, updatedBy: user.name, updatedAt: new Date().toISOString() };
 
   await c.query('UPDATE records SET data = ?, version = version + 1 WHERE collection = ? AND id = ?', [JSON.stringify(next), collection, id]);
+  if (collection === 'suppliers') {
+    const changes = supplierChanges(current, next);
+    await audit(c, user, 'Update Supplier', `${current.name}: ${changes.length ? changes.join('; ') : 'no field changed'}`, 'Procurement');
+  }
   if (collection === 'expenses') {
     const changes = expenseChanges(current, next);
     await audit(c, user, 'Update Expense', `${current.expenseNumber} (${current.payee}): ${changes.length ? changes.join('; ') : 'no field changed'}`, 'Finance');
@@ -811,6 +859,7 @@ export function createApp(pool: Pool, staticDir: string) {
         // Only managers see everyone's audit trail; others see their own activity
         if (r.collection === 'audits' && !canAccess(req.user.role, 'auditlogs') && doc.userId !== req.user.id) continue;
         if (r.collection === 'expenses' && !canAccess(req.user.role, 'expenses')) continue;
+        if (r.collection === 'suppliers' && !canAccess(req.user.role, 'suppliers')) continue;
         collections[r.collection].push(doc);
         versions[`${r.collection}/${r.id}`] = r.version;
       }
