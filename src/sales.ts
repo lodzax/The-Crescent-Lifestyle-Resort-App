@@ -5,13 +5,13 @@ import { cents, lineAmount, saleOf, ticketTotal } from './saleMoney';
 // A void cancels a whole sale; a return takes back some of its items. The original sale is always kept.
 
 // Names a terminal had before it was renamed. Records, accounts and screens from before still use them.
-export const FORMER_TERMINAL_NAMES: Record<string, string> = { 'Espresso Bar': 'Cafe Bar' };
+export const FORMER_TERMINAL_NAMES: Record<string, string> = { 'Espresso Bar': 'Cafe Bar', 'Dining Room': 'Restaurant', 'The Butchery': 'Butchery', 'Conferences': 'Conferencing' };
 export const currentTerminalName = (name: string) => FORMER_TERMINAL_NAMES[name] || name;
 
-export const TERMINALS = ['Dining Room', 'Cafe Bar', 'The Butchery', 'Conferences', 'Suite Room Rate', 'Entrance Gate', 'Pool', 'Boma', 'Mini Island'];
+export const TERMINALS = ['Restaurant', 'Cafe Bar', 'Butchery', 'Conferencing', 'Suite Room Rate', 'Entrance Gate', 'Pool', 'Boma', 'Mini Island'];
 
 const TERMINAL_OF: Record<string, string> = {
-  Restaurant: 'Dining Room', Cafe: 'Cafe Bar', Butchery: 'The Butchery', Conferencing: 'Conferences',
+  Restaurant: 'Restaurant', Cafe: 'Cafe Bar', Butchery: 'Butchery', Conferencing: 'Conferencing',
   Entrance: 'Entrance Gate', Pool: 'Pool', Boma: 'Boma', 'Mini Island': 'Mini Island',
 };
 

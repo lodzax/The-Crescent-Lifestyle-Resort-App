@@ -71,10 +71,10 @@ step('04 point of sale', async (page, c) => {
   await closeReceipt(page);
   await logout(page);
 
-  // ---- Receptionist at the Dining Room: dinner charged to a room, then a table order ----
+  // ---- Receptionist at the Restaurant: dinner charged to a room, then a table order ----
   await login(page, 'thandi.moyo@crescent.example', c.STAFF_PASSWORD);
   await tab(page, 'Point of Sale');
-  await page.getByRole('button', { name: /Dining Room/ }).first().click();
+  await page.getByRole('button', { name: /Restaurant/ }).first().click();
   await openSession(page, { USD: '50' });
   await page.getByRole('button', { name: 'Open POS session' }).click();
   await page.waitForTimeout(1200);

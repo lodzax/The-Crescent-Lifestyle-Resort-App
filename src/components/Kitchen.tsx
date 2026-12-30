@@ -49,7 +49,7 @@ export default function Kitchen({ orders, staff, role, onUpdateStatus }: Kitchen
     return () => window.clearInterval(id);
   }, []);
 
-  // Orders rung on the Dining Room terminal, oldest first so the longest-waiting order is on top
+  // Orders rung on the Restaurant terminal, oldest first so the longest-waiting order is on top
   const diningOrders = orders
     .filter(o => o.department === 'Restaurant' && KITCHEN_COLUMNS.includes(o.status))
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
@@ -61,7 +61,7 @@ export default function Kitchen({ orders, staff, role, onUpdateStatus }: Kitchen
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5 rounded-2xl bg-gradient-to-r from-brand-900 via-brand-800 to-brand-700 border-b-4 border-gold-300 text-white shadow-lg">
         <div>
           <h2 className="text-xl font-bold flex items-center gap-2"><ChefHat className="h-5 w-5" /> Kitchen</h2>
-          <p className="text-sm text-white/85">Orders placed on the Dining Room terminal. Kitchen staff set each order's status.</p>
+          <p className="text-sm text-white/85">Orders placed on the Restaurant terminal. Kitchen staff set each order's status.</p>
         </div>
         {!canManage && (
           <span className="self-start sm:self-auto text-[11px] font-bold bg-white/20 border border-white/30 px-2 py-1 rounded-lg flex items-center gap-1">

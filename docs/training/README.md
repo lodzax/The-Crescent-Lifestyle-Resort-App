@@ -204,7 +204,7 @@ minute a box asks **Still there?**: press **Stay signed in** to carry on, or **S
 **Goal:** the trainee can open a till, sell in any currency, print a receipt, charge a meal to a room, take payment for
 a stay, sell entrance tickets to walk-in and drive-in visitors, and close the till with a correct count.
 
-The resort has nine POS terminals: **Dining Room, Cafe Bar, The Butchery, Conferences, Suite Room Rate, Entrance
+The resort has nine POS terminals: **Restaurant, Cafe Bar, Butchery, Conferencing, Suite Room Rate, Entrance
 Gate, Pool, Boma and Mini Island.** Cashiers and Receptionists see only the terminals they have been given.
 
 ### 2.1 Open a till session
@@ -265,7 +265,7 @@ Here two croissants cost P231.20; the guest pays P250 and gets P18.80 change:
 
 ### 2.5 Charge a meal to a guest's room
 
-On the **Dining Room** terminal a meal can go on the guest's bill instead of being paid now.
+On the **Restaurant** terminal a meal can go on the guest's bill instead of being paid now.
 
 1. Add the items and any cooking notes (here *Medium rare, no mushrooms*).
 2. Pick the waiter.
@@ -276,7 +276,7 @@ On the **Dining Room** terminal a meal can go on the guest's bill instead of bei
 ![Charging a meal to Suite 105](images/pos-room-charge.png)
 
 The charge appears on the guest's folio ([3.3](#33-guest-ledger-the-guests-bill)) and their invoice in Billing.
-Dining Room orders, room charges and table orders alike, also appear on the Kitchen board ([Module 4](#module-4-kitchen)).
+Restaurant orders, room charges and table orders alike, also appear on the Kitchen board ([Module 4](#module-4-kitchen)).
 
 ### 2.6 Take payment for a stay
 
@@ -466,7 +466,7 @@ Receptionists and Finance can see who is on which shift under **Staff Roster**. 
 **Who:** Chef/Kitchen.
 **Goal:** the trainee can move orders through the kitchen board and knows what each column means.
 
-The **Kitchen** board shows every order placed on the **Dining Room** terminal, both table orders and room charges.
+The **Kitchen** board shows every order placed on the **Restaurant** terminal, both table orders and room charges.
 Each card shows the order number, the table or room, the waiter, the items, cooking notes (yellow) and how long ago it
 came in.
 
@@ -883,7 +883,7 @@ Swap the names for your own sample guests and stock.
 | 2 | Cashier | Open the Cafe Bar with a float of $100 and P200. Sell two coffees and a croissant for cash in USD, giving change. Print the receipt. | The receipt shows the right change and *Served by* the cashier. |
 | 3 | Cashier | Sell a croissant for Pula cash. Sell another order by card. | Change is shown in Pula. |
 | 4 | Cashier (gate) | Open the Entrance Gate. Sell tickets to a family walking in, for cash with change, and to a car of visitors driving in, by card with its registration number. | The drive-in receipt shows **Drive-in** and the registration number; the walk-in receipt shows **Walk-in** and no registration number. |
-| 5 | Receptionist | On the Dining Room, charge a dinner with a cooking note to the Suite 105 guest. Ring up a table order paid by card. | The charge is on the guest's folio. |
+| 5 | Receptionist | On the Restaurant, charge a dinner with a cooking note to the Suite 105 guest. Ring up a table order paid by card. | The charge is on the guest's folio. |
 | 6 | Chef | Start preparing the room-service order, mark it ready, then collected. Pause and resume the table order. | Each order moves to the right column. |
 | 7 | Chef | Receive a delivery of two low items with a delivery note number. | Stock goes up; the low stock count falls. |
 | 8 | Manager | Take one drink back from the table order (not back into stock) and void the card sale with a reason. | Both show in Sales, Transactions and Audit Logs. |

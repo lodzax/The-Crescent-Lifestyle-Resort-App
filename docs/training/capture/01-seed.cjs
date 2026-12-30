@@ -32,7 +32,7 @@ const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().s
   // Staff accounts, one per role plus a gate cashier (the café Cashier is created on screen for the tutorial)
   const people = [
     ['Neo Dube', 'neo.dube@crescent.example', 'General Manager', []],
-    ['Thandi Moyo', 'thandi.moyo@crescent.example', 'Receptionist', ['Suite Room Rate', 'Dining Room']],
+    ['Thandi Moyo', 'thandi.moyo@crescent.example', 'Receptionist', ['Suite Room Rate', 'Restaurant']],
     ['Lerato Banda', 'lerato.banda@crescent.example', 'Finance', []],
     ['Tumelo Phiri', 'tumelo.phiri@crescent.example', 'Chef/Kitchen', []],
     ['Mpho Ndlovu', 'mpho.ndlovu@crescent.example', 'Butcher/Cafe', []],

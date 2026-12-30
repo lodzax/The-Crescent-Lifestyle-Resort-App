@@ -60,9 +60,9 @@ step('08 close and finance', async (page, c) => {
   await page.waitForTimeout(800);
   await shot(page, 'quotation-saved', { full: true });
 
-  // Receptionist closes the Dining Room and Suite Room Rate sessions
+  // Receptionist closes the Restaurant and Suite Room Rate sessions
   await tab(page, 'Point of Sale');
-  await page.getByRole('button', { name: /Dining Room/ }).first().click();
+  await page.getByRole('button', { name: /Restaurant/ }).first().click();
   await closeSession(page, { USD: '50', ZAR: '0', BWP: '0' }, '');
   await page.getByRole('button', { name: /Suite Room Rate/ }).first().click();
   await closeSession(page, { USD: '0', ZAR: '0', BWP: '0' }, '');

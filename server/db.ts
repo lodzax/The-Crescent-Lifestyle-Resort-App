@@ -104,7 +104,7 @@ async function renameWings(pool: Pool) {
 
 // A terminal's name is stored on staff accounts, sessions and sales, so renaming one rewrites them.
 // Audit history keeps the name as it was at the time. Safe to run on every start.
-const RENAMED_TERMINALS: [string, string][] = [['Espresso Bar', 'Cafe Bar']];
+const RENAMED_TERMINALS: [string, string][] = [['Espresso Bar', 'Cafe Bar'], ['Dining Room', 'Restaurant'], ['The Butchery', 'Butchery'], ['Conferences', 'Conferencing']];
 
 async function renameTerminals(pool: Pool) {
   let changed = 0;
