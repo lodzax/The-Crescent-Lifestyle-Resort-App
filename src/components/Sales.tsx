@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { TrendingUp, ChevronDown, ChevronRight, Ban, Undo2, CheckCircle2, Download, FileSpreadsheet } from 'lucide-react';
 import { POSOrder } from '../types';
 import { formatAmount } from '../invoiceMoney';
-import { lineAmount, saleOf } from '../saleMoney';
+import { isWeighed, lineAmount, qtyText, saleOf } from '../saleMoney';
 import { SaleState, TERMINALS, isStayPayment, returnValue, returnableQuantity, returnedQuantity, saleAmounts, saleState, terminalOf } from '../sales';
 import SalesFilters, { filterInput, useSalesFilters } from './SalesFilters';
 import Pagination, { usePagination } from './Pagination';
@@ -77,8 +77,8 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
     const items = chosen(order);
     if (action === 'return') {
       if (items.length === 0) return setError('Enter how many of each item are being returned.');
-      if (items.some(i => !Number.isInteger(i.quantity) || i.quantity < 0 || i.quantity > returnableQuantity(order, i.line))) {
-        return setError('Quantities must be whole numbers, no more than what is left on the sale.');
+      if (items.some(i => (isWeighed(order.items[i.line]) ? Math.abs(i.quantity * 1000 - Math.round(i.quantity * 1000)) > 1e-6 : !Number.isInteger(i.quantity)) || i.quantity < 0 || i.quantity > returnableQuantity(order, i.line))) {
+        return setError('Quantities must be whole numbers (weights to the gram), no more than what is left on the sale.');
       }
     }
     if (!reason.trim()) return setError('Give a reason.');
@@ -195,14 +195,14 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
                             {order.items.map((item, i) => (
                               <tr key={i} className="border-t border-slate-100">
                                 <td className="py-1">{item.posItem.name}</td>
-                                <td className="text-right">{item.quantity}</td>
+                                <td className="text-right">{qtyText(item)}</td>
                                 <td className="text-right">{returnedQuantity(order, i) || '-'}</td>
                                 <td className="text-right">{money(lineAmount(item.posItem.priceUSD, 1, saleOf(order).rate))}</td>
                                 <td className="text-right">{money(lineAmount(item.posItem.priceUSD, item.quantity, saleOf(order).rate))}</td>
                                 {action === 'return' && (
                                   <td className="text-right">
                                     {isStayPayment(item) ? <span className="text-slate-400">void only</span> : (
-                                      <input type="number" inputMode="numeric" min="0" step="1" max={returnableQuantity(order, i)} value={quantities[i] || ''} placeholder="0"
+                                      <input type="number" inputMode={isWeighed(item) ? 'decimal' : 'numeric'} min="0" step={isWeighed(item) ? '0.001' : '1'} max={returnableQuantity(order, i)} value={quantities[i] || ''} placeholder="0"
                                         disabled={returnableQuantity(order, i) === 0} onChange={e => { setQuantities(q => ({ ...q, [i]: e.target.value })); setError(''); }}
                                         aria-label={`Return quantity of ${item.posItem.name}`} className={`${filterInput} w-20 text-right`} />
                                     )}

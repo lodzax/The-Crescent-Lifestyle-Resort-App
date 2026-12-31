@@ -276,7 +276,7 @@ export default function App() {
   const handleUpdateStock = (id: string, delta: number) => {
     const updated = inventory.map(item => {
       if (item.id === id) {
-        const newStock = parseFloat((Math.max(item.stock + delta, 0)).toFixed(1));
+        const newStock = parseFloat((Math.max(item.stock + delta, 0)).toFixed(3));
         
         // Critical alerts check
         if (newStock <= item.minStockLevel) {
@@ -564,7 +564,7 @@ export default function App() {
       const updatedInv = inventory.map(inv => {
         const d = demand[inv.id];
         if (!d) return inv;
-        const newStock = parseFloat((inv.stock - d.qty).toFixed(1));
+        const newStock = parseFloat((inv.stock - d.qty).toFixed(3));
         if (newStock <= inv.minStockLevel) {
           appendLog(`⚠ CRITICAL RESTOCK NOTICE: ${inv.name} stock level fell below trigger volume limit.`);
         }

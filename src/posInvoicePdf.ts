@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { CompanySettings, companyLines } from './company';
 import { LOGO_ASPECT, LOGO_BW } from './logo';
-import { cents, lineAmount, saleOf, ticketTotal } from './saleMoney';
+import { cents, isWeighed, lineAmount, saleOf, ticketTotal } from './saleMoney';
 import { POSOrder } from './types';
 import { vatIncluded } from './vat';
 
@@ -46,6 +46,7 @@ export function posInvoice(order: POSOrder, vatRate: number) {
         description: item.posItem.name,
         notes: item.notes,
         quantity: item.quantity,
+        weighed: isWeighed(item),
         unit: money(lineAmount(item.posItem.priceUSD, 1, rate)),
         vat: money(cents(vatIncluded(amount, vatRate))),
         amount: money(amount),
@@ -113,7 +114,7 @@ export function buildPosInvoicePdf(order: POSOrder, vatRate: number, company: Co
     const width = qtyX - left - 12;
     const parts = [...wrap(item.description, width), ...(item.notes ? wrap(`[${item.notes}]`, width) : [])];
     if (y + parts.length * 4.5 > bottom) { doc.addPage(); y = 18; header(); }
-    line(String(item.quantity), qtyX, { size: 9, align: 'right' });
+    line(item.weighed ? `${item.quantity} kg` : String(item.quantity), qtyX, { size: 9, align: 'right' });
     line(item.unit, unitX, { size: 9, align: 'right' });
     if (showVat) line(item.vat, 163, { size: 9, align: 'right' });
     line(item.amount, right, { size: 9, align: 'right' });

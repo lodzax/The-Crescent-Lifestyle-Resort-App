@@ -41,7 +41,7 @@ import { ARRIVALS, VEHICLE_REG_MAX, normalVehicleReg, terminalOf, vehicleRegProb
 import { ZReportModal } from './ZReportView';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
-import { cents, formatMoney, lineAmount, ticketTotal } from '../saleMoney';
+import { cents, formatMoney, isWeighed, lineAmount, roundQty, ticketTotal } from '../saleMoney';
 import { closingCurrencies, tillCurrencies } from '../currencies';
 import { unpricedStock } from '../menuFromStock';
 import TenderPanel from './TenderPanel';
@@ -409,11 +409,11 @@ export default function POS({ company,
   const effectiveWaiter = availableWaiters.some(s => s.id === selectedWaiter) ? selectedWaiter : availableWaiters[0]?.id || 'Unassigned';
 
   // Cart operations
-  const addToCart = (item: POSItem) => {
+  const addToCart = (item: POSItem, amount = 1) => {
     const info = stockOf(item);
     if (info.tracked) {
       if (!info.linked) { setOrderError(`"${item.name}" is not in inventory, so it cannot be sold.`); return; }
-      if (qtyInCart(item.id) + 1 > info.stock) {
+      if (roundQty(qtyInCart(item.id) + amount) > info.stock) {
         setOrderError(`Only ${info.stock} ${info.unit} of "${item.name}" in stock.`);
         return;
       }
@@ -421,16 +421,16 @@ export default function POS({ company,
     setOrderError('');
     const existing = cart.find(c => c.posItem.id === item.id);
     if (existing) {
-      setCart(cart.map(c => c.posItem.id === item.id ? { ...c, quantity: c.quantity + 1 } : c));
+      setCart(cart.map(c => c.posItem.id === item.id ? { ...c, quantity: roundQty(c.quantity + amount) } : c));
     } else {
-      setCart([...cart, { posItem: item, quantity: 1, notes: '' }]);
+      setCart([...cart, { posItem: item, quantity: amount, notes: '' }]);
     }
   };
 
   const updateQuantity = (itemId: string, amount: number) => {
     setCart(cart.map(c => {
       if (c.posItem.id === itemId) {
-        const newQty = c.quantity + amount;
+        const newQty = roundQty(c.quantity + amount);
         return newQty > 0 ? { ...c, quantity: newQty } : null;
       }
       return c;
@@ -441,13 +441,15 @@ export default function POS({ company,
   const setQuantity = (itemId: string, qty: number) => {
     const line = cart.find(c => c.posItem.id === itemId);
     if (!line) return;
-    const n = Math.floor(qty);
+    // Meat is weighed, so its quantity is kilograms to the gram; everything else is whole units
+    const n = isWeighed(line) ? roundQty(qty) : Math.floor(qty);
     if (!Number.isFinite(n) || n < 0) return;
     if (n === 0) { setCart(cart.filter(c => c.posItem.id !== itemId)); setOrderError(''); return; }
     const info = stockOf(line.posItem);
     if (info.tracked && n > info.stock) {
       setOrderError(`Only ${info.stock} ${info.unit} of "${line.posItem.name}" in stock.`);
-      setCart(cart.map(c => c.posItem.id === itemId ? { ...c, quantity: Math.max(1, Math.floor(info.stock)) } : c));
+      const cap = isWeighed(line) ? roundQty(info.stock) : Math.floor(info.stock);
+      if (cap > 0) setCart(cart.map(c => c.posItem.id === itemId ? { ...c, quantity: cap } : c));
       return;
     }
     setOrderError('');
@@ -1473,16 +1475,18 @@ export default function POS({ company,
                     <div className="flex justify-between items-start gap-4">
                       <div>
                         <h4 className="text-[11px] font-bold text-slate-800 leading-tight">{item.posItem.name}</h4>
-                        <span className="text-[11px] text-slate-450">{inTill(item.posItem.priceUSD)} each · {inTill(item.posItem.priceUSD, item.quantity)}</span>
+                        <span className="text-[11px] text-slate-450">{inTill(item.posItem.priceUSD)} {isWeighed(item) ? 'per kg' : 'each'} · {inTill(item.posItem.priceUSD, item.quantity)}</span>
                       </div>
                       
                       {/* Quantity tools */}
                       <div className="flex items-center gap-1.5 bg-white border border-slate-205 p-0.5 rounded-lg">
-                        <button onClick={() => updateQuantity(item.posItem.id, -1)} className="p-0.5 rounded-lg text-slate-505 hover:bg-slate-105 cursor-pointer">
+                        <button onClick={() => updateQuantity(item.posItem.id, isWeighed(item) ? -0.5 : -1)} className="p-0.5 rounded-lg text-slate-505 hover:bg-slate-105 cursor-pointer">
                           <Minus className="h-2.5 w-2.5" />
                         </button>
-                        <QtyInput value={item.quantity} label={`Units of ${item.posItem.name}`} onCommit={n => setQuantity(item.posItem.id, n)} />
-                        <button onClick={() => addToCart(item.posItem)} className="p-0.5 rounded-lg text-slate-505 hover:bg-slate-105 cursor-pointer">
+                        {isWeighed(item)
+                          ? <><QtyInput decimal value={item.quantity} label={`Weight in kg of ${item.posItem.name}`} onCommit={n => setQuantity(item.posItem.id, n)} /><span className="text-[11px] font-bold text-slate-500 pr-0.5">kg</span></>
+                          : <QtyInput value={item.quantity} label={`Units of ${item.posItem.name}`} onCommit={n => setQuantity(item.posItem.id, n)} />}
+                        <button onClick={() => addToCart(item.posItem, isWeighed(item) ? 0.5 : 1)} className="p-0.5 rounded-lg text-slate-505 hover:bg-slate-105 cursor-pointer">
                           <Plus className="h-2.5 w-2.5" />
                         </button>
                       </div>
@@ -1820,7 +1824,7 @@ export default function POS({ company,
 
 
 /** Number box for a cart line: type the units, then Enter or leave the box to apply them. */
-function QtyInput({ value, label, onCommit }: { value: number; label: string; onCommit: (n: number) => void }) {
+function QtyInput({ value, label, onCommit, decimal }: { value: number; label: string; onCommit: (n: number) => void; decimal?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     if (draft !== null && draft.trim() !== '') { const n = Number(draft); if (Number.isFinite(n)) onCommit(n); }
@@ -1828,14 +1832,14 @@ function QtyInput({ value, label, onCommit }: { value: number; label: string; on
   };
   return (
     <input
-      type="number" inputMode="numeric" min={0} step={1}
-      aria-label={label} title="Type the number of units"
+      type="number" inputMode={decimal ? 'decimal' : 'numeric'} min={0} step={decimal ? 0.001 : 1}
+      aria-label={label} title={decimal ? 'Type the weight in kg, e.g. 0.35 for 350 g' : 'Type the number of units'}
       value={draft ?? String(value)}
       onFocus={e => e.currentTarget.select()}
       onChange={e => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); e.currentTarget.blur(); } if (e.key === 'Escape') setDraft(null); }}
-      className="w-12 text-xs font-bold text-center border border-slate-200 rounded bg-white py-0.5 focus:outline-none focus:ring-2 focus:ring-orange-300 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      className={`${decimal ? 'w-16' : 'w-12'} text-xs font-bold text-center border border-slate-200 rounded bg-white py-0.5 focus:outline-none focus:ring-2 focus:ring-orange-300 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
     />
   );
 }

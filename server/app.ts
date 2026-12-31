@@ -19,6 +19,7 @@ import { DEFAULT_COMPANY } from '../src/company';
 import { INITIAL_POS_ITEMS, currencyRates, isStockTracked } from '../src/data';
 import { billedIn } from '../src/invoiceMoney';
 import { effectiveVatRate, invoiceTotals, withoutAddedVat } from '../src/vat';
+import { isWeighed } from '../src/saleMoney';
 import { ARRIVALS, TERMINALS, currentTerminalName, isStayPayment, normalVehicleReg, returnValue, returnableQuantity, saleAmounts, terminalForDepartment, terminalOf, vehicleRegProblem } from '../src/sales';
 
 interface SessionUser { id: string; name: string; email: string; role: OperationalRole; posTerminals: string[]; tokenHash: string }
@@ -392,7 +393,7 @@ async function putBackInStock(c: PoolConnection, order: POSOrder, items: { line:
     const sold = order.items[line].posItem;
     if (!isStockTracked(sold) || !sold.stockId) continue;
     const item = await readRecord<any>(c, 'inventory', sold.stockId);
-    if (item) await saveRecord(c, 'inventory', { ...item, stock: Math.round((item.stock + quantity) * 10) / 10, lastUpdated: new Date().toISOString() });
+    if (item) await saveRecord(c, 'inventory', { ...item, stock: Math.round((item.stock + quantity) * 1000) / 1000, lastUpdated: new Date().toISOString() });
   }
 }
 
@@ -461,7 +462,7 @@ async function returnSale(c: PoolConnection, user: SessionUser, id: string, body
   const order = await findSale(c, id);
   const items: POSReturn['items'] = Array.isArray(body.items) ? body.items.map((i: any) => ({ line: Number(i?.line), quantity: Number(i?.quantity) })) : [];
   const valid = items.length > 0 && new Set(items.map(i => i.line)).size === items.length &&
-    items.every(i => order.items[i.line] && Number.isInteger(i.quantity) && i.quantity > 0 && i.quantity <= returnableQuantity(order, i.line));
+    items.every(i => order.items[i.line] && (isWeighed(order.items[i.line]) ? Math.abs(i.quantity * 1000 - Math.round(i.quantity * 1000)) < 1e-6 : Number.isInteger(i.quantity)) && i.quantity > 0 && i.quantity <= returnableQuantity(order, i.line));
   if (!valid) throw new HttpError(409, 'Check the quantities: they cannot be more than what is left on the sale.');
   const value = returnValue(order, items);
   await creditRoomCharge(c, order, value.amountUSD, `Return on POS Order ${order.orderNumber}`, false);
@@ -562,7 +563,7 @@ async function applyOfflineOp(c: PoolConnection, user: SessionUser & { status?: 
     if (!stockOnly || !Number.isFinite(before.stock) || !Number.isFinite(data.stock) || data.stock > before.stock) throw new HttpError(403, 'Only stock sold can be sent from a client computer that was offline.');
     const current = await readRecord<any>(c, 'inventory', op.id);
     if (!current) { notes.push(`Stock item ${op.id} no longer exists, so its stock was not changed.`); return; }
-    let stock = Math.round((current.stock + (data.stock - before.stock)) * 10) / 10;
+    let stock = Math.round((current.stock + (data.stock - before.stock)) * 1000) / 1000;
     if (stock < 0) { notes.push(`"${current.name}" ran out before this sale arrived (short by ${-stock} ${current.unit}); stock was set to 0. Count it.`); stock = 0; }
     await saveRecord(c, 'inventory', { ...current, stock, lastUpdated: new Date().toISOString() });
     return;
@@ -685,7 +686,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   const stockOnly = collection === 'inventory' && op.before &&
     Object.keys({ ...op.before, ...next }).every(k => k === 'stock' || k === 'lastUpdated' || JSON.stringify(op.before[k]) === JSON.stringify(next[k]));
   if (stockOnly) {
-    const stock = Math.round((current.stock + (next.stock - op.before.stock)) * 10) / 10;
+    const stock = Math.round((current.stock + (next.stock - op.before.stock)) * 1000) / 1000;
     if (!(stock >= 0)) throw new HttpError(409, `Not enough stock left for "${current.name}". Another sale used it first.`);
     next = { ...current, stock, lastUpdated: new Date().toISOString() };
   } else if (row.version !== op.version) {

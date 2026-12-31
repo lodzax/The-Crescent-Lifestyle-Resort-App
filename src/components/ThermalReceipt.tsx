@@ -4,7 +4,7 @@ import { LOGO_BW } from '../logo';
 import { terminalOf } from '../sales';
 import { POSOrder } from '../types';
 import { vatIncluded } from '../vat';
-import { formatMoney, lineAmount, saleOf, ticketTotal } from '../saleMoney';
+import { formatMoney, lineAmount, qtyText, saleOf, ticketTotal } from '../saleMoney';
 import { RECEIPT_CSS } from '../printReceipt';
 
 interface Props {
@@ -57,7 +57,7 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
         {order.items.map((item, i) => (
           <div key={i} className="item">
             <p className="bold">{item.posItem.name}</p>
-            {row(`${item.quantity} x ${money(lineAmount(item.posItem.priceUSD, 1, sale.rate))}`, money(lineAmount(item.posItem.priceUSD, item.quantity, sale.rate)))}
+            {row(`${qtyText(item)} x ${money(lineAmount(item.posItem.priceUSD, 1, sale.rate))}`, money(lineAmount(item.posItem.priceUSD, item.quantity, sale.rate)))}
           </div>
         ))}
         <div className="rule" />

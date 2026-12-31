@@ -1,5 +1,5 @@
 import { Arrival, POSOrder } from './types';
-import { cents, lineAmount, saleOf, ticketTotal } from './saleMoney';
+import { cents, lineAmount, roundQty, saleOf, ticketTotal } from './saleMoney';
 
 // Voids and returns for POS sales, shared by the screens and the server.
 // A void cancels a whole sale; a return takes back some of its items. The original sale is always kept.
@@ -41,10 +41,10 @@ export const terminalOf = (order: POSOrder) =>
   : order.items.length > 0 && order.items.every(isStayPayment) ? 'Suite Room Rate' : terminalForDepartment(order.department);
 
 export const returnedQuantity = (order: POSOrder, line: number) =>
-  (order.returns || []).reduce((sum, r) => sum + r.items.filter(i => i.line === line).reduce((s, i) => s + i.quantity, 0), 0);
+  roundQty((order.returns || []).reduce((sum, r) => sum + r.items.filter(i => i.line === line).reduce((s, i) => s + i.quantity, 0), 0));
 
 export const returnableQuantity = (order: POSOrder, line: number) =>
-  order.voided || isStayPayment(order.items[line]) ? 0 : order.items[line].quantity - returnedQuantity(order, line);
+  order.voided || isStayPayment(order.items[line]) ? 0 : roundQty(order.items[line].quantity - returnedQuantity(order, line));
 
 export type SaleState = 'Completed' | 'Voided' | 'Part returned' | 'Returned';
 
