@@ -75,6 +75,7 @@ the data the previous ones left:
 | `08-close-and-finance.cjs` | Receptionist, Finance, Cashier | Guest folio, quotation, invoice settlement, closing a till, Z-report |
 | `09-manager-views.cjs` | General Manager | Dashboard, transactions, Z-reports, analytics, reports, audit logs |
 | `17-dashboard-terminal-sales.cjs` | Admin, Finance, Cashier | The Dashboard's Total Sales card for each POS terminal: totals checked against the sales on the server, the period buttons, and that a cashier sees none (fails if one is wrong). `CAPTURE_ONLY="01 02 03 04 05 17" capture.sh` runs chosen steps |
+| `18-typed-quantities.cjs` | Reception, Admin | Units typed into a cart line at the till (Enter, leaving the box, 0 removes) and quantities typed into the inventory Quick audit in card and list views, including the refusal to remove more than is in stock |
 | `16-customer-accounts.cjs` | Finance, Receptionist, General Manager | Customer Accounts: opening accounts, charging a meal at the Restaurant till, the credit limit and held accounts (also checked on the server), payments and receipts, the month-end statements and printed page, voids, and role limits (fails if one is wrong) |
 | `10-expenses.cjs` | Finance, General Manager | Expenses: capture, edit, filters, totals, delete and role limits (the step also checks them and fails if one is wrong) |
 | `11-stock-issuing.cjs` | General Manager, Finance, Chef | Inventory selling price, View/Update, bulk selling price, and Stock Issuing to the Kitchen and Cafe Bar (the step checks the rules and fails if one is wrong) |

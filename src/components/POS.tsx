@@ -437,6 +437,23 @@ export default function POS({ company,
     }).filter((c): c is { posItem: POSItem; quantity: number; notes: string } => c !== null));
   };
 
+  // Typed quantity for a cart line; 0 removes the line, and tracked stock caps it
+  const setQuantity = (itemId: string, qty: number) => {
+    const line = cart.find(c => c.posItem.id === itemId);
+    if (!line) return;
+    const n = Math.floor(qty);
+    if (!Number.isFinite(n) || n < 0) return;
+    if (n === 0) { setCart(cart.filter(c => c.posItem.id !== itemId)); setOrderError(''); return; }
+    const info = stockOf(line.posItem);
+    if (info.tracked && n > info.stock) {
+      setOrderError(`Only ${info.stock} ${info.unit} of "${line.posItem.name}" in stock.`);
+      setCart(cart.map(c => c.posItem.id === itemId ? { ...c, quantity: Math.max(1, Math.floor(info.stock)) } : c));
+      return;
+    }
+    setOrderError('');
+    setCart(cart.map(c => c.posItem.id === itemId ? { ...c, quantity: n } : c));
+  };
+
   const updateNotes = (itemId: string, notes: string) => {
     setCart(cart.map(c => c.posItem.id === itemId ? { ...c, notes } : c));
   };
@@ -1464,7 +1481,7 @@ export default function POS({ company,
                         <button onClick={() => updateQuantity(item.posItem.id, -1)} className="p-0.5 rounded-lg text-slate-505 hover:bg-slate-105 cursor-pointer">
                           <Minus className="h-2.5 w-2.5" />
                         </button>
-                        <span className="text-xs font-bold px-1 min-w-[12px] text-center">{item.quantity}</span>
+                        <QtyInput value={item.quantity} label={`Units of ${item.posItem.name}`} onCommit={n => setQuantity(item.posItem.id, n)} />
                         <button onClick={() => addToCart(item.posItem)} className="p-0.5 rounded-lg text-slate-505 hover:bg-slate-105 cursor-pointer">
                           <Plus className="h-2.5 w-2.5" />
                         </button>
@@ -1798,5 +1815,27 @@ export default function POS({ company,
       )}
 
     </div>
+  );
+}
+
+
+/** Number box for a cart line: type the units, then Enter or leave the box to apply them. */
+function QtyInput({ value, label, onCommit }: { value: number; label: string; onCommit: (n: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft.trim() !== '') { const n = Number(draft); if (Number.isFinite(n)) onCommit(n); }
+    setDraft(null);
+  };
+  return (
+    <input
+      type="number" inputMode="numeric" min={0} step={1}
+      aria-label={label} title="Type the number of units"
+      value={draft ?? String(value)}
+      onFocus={e => e.currentTarget.select()}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); e.currentTarget.blur(); } if (e.key === 'Escape') setDraft(null); }}
+      className="w-12 text-xs font-bold text-center border border-slate-200 rounded bg-white py-0.5 focus:outline-none focus:ring-2 focus:ring-orange-300 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+    />
   );
 }

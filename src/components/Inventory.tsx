@@ -689,14 +689,7 @@ export default function Inventory({
                     </td>
                     {role !== 'Receptionist' && (
                       <td className="px-3 py-2 text-right whitespace-nowrap">
-                        <button
-                          onClick={() => { if (item.stock > 0) { onUpdateStock(item.id, -1); onAddMessage(`Manually audited ${item.name} stock level decreased.`); } }}
-                          className="text-[11px] border border-slate-200 font-bold px-1.5 py-1 rounded-lg hover:bg-slate-50 text-slate-600 cursor-pointer mr-1"
-                        >-1</button>
-                        <button
-                          onClick={() => { onUpdateStock(item.id, 5); onAddMessage(`Intake order registered! Stock for ${item.name} increased by 5.`); }}
-                          className="text-[11px] font-bold bg-emerald-600 text-white px-2 py-1 rounded-lg hover:bg-emerald-700 cursor-pointer"
-                        >+5</button>
+                        <QuickAudit item={item} onUpdateStock={onUpdateStock} onAddMessage={onAddMessage} />
                       </td>
                     )}
                     <td className="px-3 py-2 text-right whitespace-nowrap">
@@ -782,28 +775,7 @@ export default function Inventory({
                 {role !== 'Receptionist' && (
                   <div className="flex items-center gap-2 pt-2 border-t border-slate-150/60 justify-between">
                     <span className="text-[11px] text-slate-405 font-bold">Quick Auditing:</span>
-                    <div className="flex items-center gap-1">
-                      <button 
-                        onClick={() => {
-                          if (item.stock > 0) {
-                            onUpdateStock(item.id, -1);
-                            onAddMessage(`Manually audited ${item.name} stock level decreased.`);
-                          }
-                        }}
-                        className="text-[11px] border border-slate-205 font-bold px-1.5 py-1 rounded-lg hover:bg-slate-50 text-slate-655 cursor-pointer"
-                      >
-                        -1 {item.unit}
-                      </button>
-                      <button 
-                        onClick={() => {
-                          onUpdateStock(item.id, 5);
-                          onAddMessage(`Intake order registered! Stock for ${item.name} increased by 5.`);
-                        }}
-                        className="text-[11px] tracking-tight font-bold bg-emerald-600 text-white px-2 py-1 rounded-lg hover:bg-slate-800 flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <RefreshCw className="h-2.5 w-2.5 text-emerald-400" /> Delivery +5
-                      </button>
-                    </div>
+                    <QuickAudit item={item} onUpdateStock={onUpdateStock} onAddMessage={onAddMessage} />
                   </div>
                 )}
 
@@ -1093,6 +1065,36 @@ export default function Inventory({
         </Modal>
       )}
 
+    </div>
+  );
+}
+
+/** Quick audit: type a quantity and remove or add it, or use the -1 / +5 shortcuts. */
+function QuickAudit({ item, onUpdateStock, onAddMessage }: { item: InventoryItem; onUpdateStock: (id: string, delta: number) => void; onAddMessage: (m: string) => void }) {
+  const [qty, setQty] = useState('');
+  const n = Number(qty);
+  const valid = qty.trim() !== '' && Number.isFinite(n) && n > 0;
+  const apply = (sign: 1 | -1) => {
+    if (!valid) return;
+    if (sign < 0 && n > item.stock) { onAddMessage(`Cannot remove ${n} ${item.unit} of ${item.name}: only ${item.stock} in stock.`); return; }
+    onUpdateStock(item.id, sign * n);
+    onAddMessage(sign < 0 ? `Manually audited ${item.name}: ${n} ${item.unit} removed.` : `Intake registered: ${n} ${item.unit} added to ${item.name}.`);
+    setQty('');
+  };
+  const btn = 'text-[11px] font-bold px-1.5 py-1 rounded-lg border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+  return (
+    <div className="inline-flex items-center gap-1">
+      <input
+        type="number" min={0} step="any" inputMode="decimal" value={qty}
+        onChange={e => setQty(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); apply(1); } }}
+        placeholder="Qty" aria-label={`Quantity to audit for ${item.name}`} title="Type a quantity, then Remove or Add (Enter adds)"
+        className="w-16 text-[11px] text-right border border-slate-200 rounded-lg py-1 px-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-300 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      />
+      <button type="button" disabled={!valid} onClick={() => apply(-1)} aria-label={`Remove typed quantity from ${item.name}`} className={`${btn} border-slate-200 text-slate-600 hover:bg-slate-50`}>Remove</button>
+      <button type="button" disabled={!valid} onClick={() => apply(1)} aria-label={`Add typed quantity to ${item.name}`} className={`${btn} border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700`}>Add</button>
+      <button type="button" onClick={() => { if (item.stock > 0) { onUpdateStock(item.id, -1); onAddMessage(`Manually audited ${item.name} stock level decreased.`); } }} className={`${btn} border-slate-200 text-slate-500 hover:bg-slate-50`} title="Remove 1">-1</button>
+      <button type="button" onClick={() => { onUpdateStock(item.id, 5); onAddMessage(`Intake order registered! Stock for ${item.name} increased by 5.`); }} className={`${btn} border-slate-200 text-slate-500 hover:bg-slate-50`} title="Add 5">+5</button>
     </div>
   );
 }
