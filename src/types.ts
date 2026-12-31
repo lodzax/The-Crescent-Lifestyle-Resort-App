@@ -201,7 +201,7 @@ export interface AccountPayment {
 export interface POSItem {
   id: string;
   name: string;
-  category: 'Appetizer' | 'Main Course' | 'Beverage' | 'Butchery Meat' | 'Conferencing Pack' | 'Pastry' | 'Entrance Fee' | 'Service Package';
+  category: 'Appetizer' | 'Main Course' | 'Beverage' | 'Drinks' | 'Butchery Meat' | 'Conferencing Pack' | 'Pastry' | 'Entrance Fee' | 'Service Package';
   priceUSD: number;
   department: 'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island';
   stockId?: string; // links to inventory to reduce stock upon order

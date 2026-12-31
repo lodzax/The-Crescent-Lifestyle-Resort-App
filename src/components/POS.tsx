@@ -43,6 +43,7 @@ import { ARRIVALS, VEHICLE_REG_MAX, normalVehicleReg, terminalOf, vehicleRegProb
 import { ZReportModal } from './ZReportView';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
+import { atTerminalPrice, DRINKS_MARKUP_PERCENT, hasDrinksMarkup } from '../drinksMarkup';
 import { cents, formatMoney, isWeighed, lineAmount, roundQty, ticketTotal } from '../saleMoney';
 import { closingCurrencies, tillCurrencies } from '../currencies';
 import { unpricedStock } from '../menuFromStock';
@@ -90,7 +91,7 @@ const ENTRANCE_HINTS: Record<string, string> = {
   'ENT-UNDER9': 'Under 9 years',
 };
 
-const ITEM_CATEGORIES: POSItem['category'][] = ['Appetizer', 'Main Course', 'Beverage', 'Pastry', 'Butchery Meat', 'Conferencing Pack', 'Service Package'];
+const ITEM_CATEGORIES: POSItem['category'][] = ['Appetizer', 'Main Course', 'Beverage', 'Drinks', 'Pastry', 'Butchery Meat', 'Conferencing Pack', 'Service Package'];
 const DEFAULT_CATEGORY: Record<string, POSItem['category']> = {
   Restaurant: 'Main Course',
   Cafe: 'Beverage',
@@ -295,7 +296,8 @@ export default function POS({ company,
   const openEditItem = (item: POSItem) => {
     setEditingItemId(item.id);
     setNewItemName(item.department === 'Entrance' ? item.name.replace(/^Entrance - /, '') : item.name);
-    setNewItemPrice(item.priceUSD.toFixed(2));
+    // The form edits the price kept on the menu, not the marked-up price the till charges
+    setNewItemPrice((posItems.find(i => i.id === item.id)?.priceUSD ?? item.priceUSD).toFixed(2));
     setNewItemCategory(item.category);
     setShowAddItem(true);
   };
@@ -328,7 +330,7 @@ export default function POS({ company,
         };
         onUpdatePosItem(updated);
         // Keep any copy already in the open cart in sync with the edited item
-        setCart(prev => prev.map(c => (c.posItem.id === updated.id ? { ...c, posItem: updated } : c)));
+        setCart(prev => prev.map(c => (c.posItem.id === updated.id ? { ...c, posItem: atTerminalPrice(updated) } : c)));
       }
       closeAddItem();
       return;
@@ -377,7 +379,7 @@ export default function POS({ company,
   useEffect(() => { setCategoryFilter('All'); }, [selectedDept]);
 
   const q = searchTerm.trim().toLowerCase();
-  const deptItems = posItems.filter(item => item.department === selectedDept);
+  const deptItems = posItems.filter(item => item.department === selectedDept).map(atTerminalPrice);
   const categoryOptions = Array.from(new Set(deptItems.map(i => i.category))).sort();
 
   // Active items based on department, category and search term
@@ -1112,7 +1114,7 @@ export default function POS({ company,
                   aria-label="Custom item category"
                   className="sm:col-span-2 text-xs p-1.5 rounded-lg border border-slate-205 bg-white"
                 >
-                  {ITEM_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                  {ITEM_CATEGORIES.filter(c => c !== 'Drinks' || selectedDept === 'Cafe' || newItemCategory === 'Drinks').map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
                 <input
                   type="number"
@@ -1125,6 +1127,12 @@ export default function POS({ company,
                   className="sm:col-span-1 text-xs p-1.5 rounded-lg border border-slate-205 bg-white focus:outline-none"
                 />
               </div>
+              {selectedDept === 'Cafe' && newItemCategory === 'Drinks' && (
+                <p className="text-[11px] text-orange-700" role="note">
+                  Drinks are sold at {DRINKS_MARKUP_PERCENT}% above this price on the Cafe Bar terminal
+                  {Number(newItemPrice) > 0 ? `: $${(Math.round(Number(newItemPrice) * (1 + DRINKS_MARKUP_PERCENT / 100) * 100) / 100).toFixed(2)}.` : '.'}
+                </p>
+              )}
               {needsStock ? (
                 <div className="flex items-center gap-2">
                   <label className="text-[11px] font-bold text-slate-600" htmlFor="custom-item-stock">Opening stock</label>
@@ -1327,7 +1335,7 @@ export default function POS({ company,
                         className={`cursor-pointer hover:bg-orange-50/60 ${soldOut ? 'opacity-55' : ''}`}
                       >
                         <td className="px-3 py-2 font-bold text-slate-800">{item.name}</td>
-                        <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{item.category}{item.custom ? ' · Custom' : ''}</td>
+                        <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{item.category}{hasDrinksMarkup(item) ? ` · +${DRINKS_MARKUP_PERCENT}%` : ''}{item.custom ? ' · Custom' : ''}</td>
                         <td className={`px-3 py-2 font-bold whitespace-nowrap ${soldOut ? 'text-red-600' : stk.low ? 'text-amber-600' : 'text-emerald-700'}`}>
                           {!stk.tracked ? '-' : !stk.linked ? 'Not in inventory' : stk.stock <= 0 ? 'Out of stock' : `${stk.stock} ${stk.unit}${stk.low ? ' (low)' : ''}`}
                         </td>
@@ -1383,7 +1391,7 @@ export default function POS({ company,
                     <div className="space-y-1">
                       <div className="flex justify-between items-start gap-2">
                         <span className="text-[11px] font-bold text-slate-455 bg-slate-50 border border-slate-150 px-1.5 py-0.2 rounded-lg">
-                          {item.category}{item.custom ? ' · Custom' : ''}
+                          {item.category}{hasDrinksMarkup(item) ? ` · +${DRINKS_MARKUP_PERCENT}%` : ''}{item.custom ? ' · Custom' : ''}
                         </span>
                         {inCartCount > 0 && (
                           <span className="text-[11px] bg-orange-600 border border-orange-700 text-white font-bold h-4 w-4 rounded-full flex items-center justify-center">
