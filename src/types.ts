@@ -263,6 +263,7 @@ export interface POSOrder {
   totalPriceUSD: number;
   guestBookingId?: string; // If charged to room
   customerAccountId?: string; // charged to a customer account, settled later
+  staffDiscount?: { percent: number; staffId: string; staffName: string; savedUSD: number }; // a staff purchase at the Butchery: the lines are already at the staff price
   saleDay?: string; // yyyy-mm-dd on the till's clock when the sale was rung up (weekend pricing of Cafe Bar drinks)
   customerAccountName?: string; // the account's name when it was charged, set by the server
   waiterId: string;

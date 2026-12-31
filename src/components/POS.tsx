@@ -43,6 +43,7 @@ import { ARRIVALS, VEHICLE_REG_MAX, normalVehicleReg, terminalOf, vehicleRegProb
 import { ZReportModal } from './ZReportView';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
+import { STAFF_DISCOUNT_PERCENT, atStaffPrice, discountSaved } from '../staffDiscount';
 import { atTerminalPrice, DRINKS_MARKUP_PERCENT, hasDrinksMarkup, isWeekendDay } from '../drinksMarkup';
 import { today as todayLocal } from '../quotationMoney';
 import { cents, formatMoney, isWeighed, lineAmount, roundQty, ticketTotal } from '../saleMoney';
@@ -144,6 +145,8 @@ export default function POS({ company,
   const [viewMode, setViewMode] = useViewMode('crescent_view_pos');
   // Department Tab Filter (Extended to include Accommodation POS terminal)
   const [showCount, setShowCount] = useState(false);
+  const [staffPurchase, setStaffPurchase] = useState(false);
+  const [staffBuyerId, setStaffBuyerId] = useState('');
   // The till's day decides the weekend price of Cafe Bar drinks; the clock is checked every half minute so it flips at midnight
   const [clockTick, setClockTick] = useState(0);
   useEffect(() => { const id = window.setInterval(() => setClockTick(n => n + 1), 30_000); return () => window.clearInterval(id); }, []);
@@ -360,13 +363,16 @@ export default function POS({ company,
   // Cart state
   const [cart, setCart] = useState<{ posItem: POSItem; quantity: number; notes: string }[]>([]);
   // Cafe Bar drinks in the cart are priced for the day they are rung up, so the lines follow the clock past midnight
-  const repriced = (lines: typeof cart, weekendNow: boolean) => lines.map(c => {
+  // The same goes for Butchery meat when the ticket is a staff purchase
+  const repriced = (lines: typeof cart, weekendNow: boolean, staffNow = staffPurchase) => lines.map(c => {
     const base = posItems.find(i => i.id === c.posItem.id);
-    return base && hasDrinksMarkup(base) ? { ...c, posItem: atTerminalPrice(base, weekendNow) } : c;
+    if (!base) return c;
+    const price = atStaffPrice(atTerminalPrice(base, weekendNow), staffNow && base.department === 'Butchery').priceUSD;
+    return price === c.posItem.priceUSD ? c : { ...c, posItem: { ...base, priceUSD: price } };
   });
   useEffect(() => {
-    setCart(prev => prev.some(c => hasDrinksMarkup(c.posItem) && c.posItem.priceUSD !== repriced([c], weekend)[0].posItem.priceUSD) ? repriced(prev, weekend) : prev);
-  }, [weekend]);
+    setCart(prev => { const next = repriced(prev, weekend); return next.some((c, n) => c !== prev[n]) ? next : prev; });
+  }, [weekend, staffPurchase]);
   
   // Chosen billing option
   const [tableOrRoom, setTableOrRoom] = useState('Table 1');
@@ -394,7 +400,7 @@ export default function POS({ company,
   useEffect(() => { setCategoryFilter('All'); }, [selectedDept]);
 
   const q = searchTerm.trim().toLowerCase();
-  const deptItems = posItems.filter(item => item.department === selectedDept).map(i => atTerminalPrice(i, weekend));
+  const deptItems = posItems.filter(item => item.department === selectedDept).map(i => atStaffPrice(atTerminalPrice(i, weekend), staffPurchase && selectedDept === 'Butchery'));
   const categoryOptions = Array.from(new Set(deptItems.map(i => i.category))).sort();
 
   // Active items based on department, category and search term
@@ -484,7 +490,7 @@ export default function POS({ company,
     setCart(cart.map(c => c.posItem.id === itemId ? { ...c, notes } : c));
   };
 
-  const clearCart = () => { setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); resetTill(); resetArrival(); };
+  const clearCart = () => { setStaffPurchase(false); setStaffBuyerId(''); setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); resetTill(); resetArrival(); };
 
   // The terminal on screen was taken off this user: drop its ticket and move to one they still have
   useEffect(() => {
@@ -503,6 +509,7 @@ export default function POS({ company,
     if (cart.length === 0 || checkingAccount.current) return;
     // The day may have turned since the drinks were added: price them for the day of the sale
     const nowWeekend = isWeekendDay(saleDayNow());
+    if (staffPurchase && !staffBuyerId) { setOrderError('Choose the staff member who is buying.'); return; }
     const fresh = repriced(cart, nowWeekend);
     if (fresh.some((c, n) => c.posItem.priceUSD !== cart[n].posItem.priceUSD)) {
       setCart(fresh);
@@ -573,6 +580,10 @@ export default function POS({ company,
       customerAccountName: chargeToAccount ? customerAccounts.find(a => a.id === selectedAccountId)?.name : undefined,
       waiterId: effectiveWaiter,
       saleDay: saleDayNow(),
+      staffDiscount: staffPurchase && selectedDept === 'Butchery' ? (() => {
+        const buyer = staff.find(s => s.id === staffBuyerId);
+        return { percent: STAFF_DISCOUNT_PERCENT, staffId: staffBuyerId, staffName: buyer?.staffName || '', savedUSD: discountSaved({ items: cart }, id => posItems.find(i => i.id === id)) };
+      })() : undefined,
       timestamp: new Date().toISOString()
     };
 
@@ -594,6 +605,7 @@ export default function POS({ company,
     resetTill();
 
     // Reset Cart and parameters
+    setStaffPurchase(false); setStaffBuyerId('');
     setCart([]);
     setTableOrRoom('Table 1');
     setChargeToRoom(false);
@@ -1586,6 +1598,14 @@ export default function POS({ company,
                     />
                     <label htmlFor="roomCharge" className="text-xs text-slate-705 font-bold cursor-pointer">To Room?</label>
                   </div>
+                  {selectedDept === 'Butchery' && (
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <input type="checkbox" id="staffPurchase" checked={staffPurchase}
+                        onChange={e => { setStaffPurchase(e.target.checked); if (!e.target.checked) setStaffBuyerId(''); setOrderError(''); }}
+                        className="rounded border-slate-300 text-orange-600" />
+                      <label htmlFor="staffPurchase" className="text-xs text-slate-705 font-bold cursor-pointer">Staff purchase ({STAFF_DISCOUNT_PERCENT}% off)</label>
+                    </div>
+                  )}
                   {selectedDept !== 'Accommodation' && (
                     <div className="flex items-center gap-1.5 pt-1">
                       <input
@@ -1600,6 +1620,17 @@ export default function POS({ company,
                   )}
                 </div>
               </div>
+
+              {staffPurchase && selectedDept === 'Butchery' && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-lg space-y-1 animate-fade-in">
+                  <label htmlFor="staffBuyer" className="text-[11px] font-bold text-emerald-800">Staff member buying ({STAFF_DISCOUNT_PERCENT}% staff discount)</label>
+                  <select id="staffBuyer" value={staffBuyerId} onChange={e => { setStaffBuyerId(e.target.value); setOrderError(''); }} className="w-full text-[11px] p-1 rounded-lg border border-slate-205 bg-white">
+                    <option value="">-- Choose the staff member --</option>
+                    {[...staff].sort((a, b) => a.staffName.localeCompare(b.staffName)).map(s => <option key={s.id} value={s.id}>{s.staffName}</option>)}
+                  </select>
+                  <p className="text-[11px] text-emerald-800">Every Butchery item on this ticket is at half price. The sale is recorded against the staff member.</p>
+                </div>
+              )}
 
               {/* Conditional Destination detail forms */}
               {chargeToAccount ? (

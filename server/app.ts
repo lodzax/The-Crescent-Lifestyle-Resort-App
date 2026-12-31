@@ -11,6 +11,7 @@ import { accountChanges, accountProblem, balanceOf, chargeProblem, paymentProble
 import { lineTotal } from '../src/receiving';
 import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
+import { discountSaved, staffDiscountProblem } from '../src/staffDiscount';
 import { drinksPriceProblem } from '../src/drinksMarkup';
 import { COUNT_LOCATIONS, canCountStock, countProblem, gram } from '../src/stockCounts';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
@@ -391,6 +392,19 @@ async function checkDrinksPricing(c: PoolConnection, order: POSOrder, offline: b
   }
 }
 
+// A Butchery staff purchase: priced at the staff rate from the menu the server holds, for a staff member who exists.
+// The staff name and the amount saved are set here so a till cannot invent them.
+async function checkStaffDiscount(c: PoolConnection, order: POSOrder): Promise<POSOrder> {
+  if (!order.staffDiscount) return order;
+  if (order.department !== 'Butchery') throw new HttpError(409, 'The staff discount applies to the Butchery terminal only.');
+  const menu = new Map<string, any>();
+  for (const id of new Set(order.items.map(i => i?.posItem?.id).filter((x): x is string => typeof x === 'string'))) { const m = await readRecord<any>(c, 'posItems', id); if (m) menu.set(id, m); }
+  const staff = typeof order.staffDiscount.staffId === 'string' ? await readRecord<any>(c, 'staff', order.staffDiscount.staffId) : null;
+  const problem = staffDiscountProblem(order, id => menu.get(id), () => !!staff);
+  if (problem) throw new HttpError(409, problem);
+  return { ...order, staffDiscount: { percent: order.staffDiscount.percent, staffId: staff.id, staffName: staff.staffName, savedUSD: discountSaved(order, id => menu.get(id)) } };
+}
+
 async function checkSaleSession(c: PoolConnection, order: POSOrder) {
   const session = order.sessionId ? await readRecord<PosSession>(c, 'posSessions', order.sessionId) : null;
   const belongsTo = terminalOf({ ...order, terminal: undefined });
@@ -587,10 +601,12 @@ async function applyOfflineOp(c: PoolConnection, user: SessionUser & { status?: 
     else if (session.terminal !== doc.terminal) found.push('Its terminal does not match its session.');
     // A sale already made cannot be refused, so a Drinks price that breaks the weekend rule is flagged for a manager
     try { await checkDrinksPricing(c, doc, true); } catch (e) { if (e instanceof HttpError) found.push(e.message); else throw e; }
+    let checked: POSOrder = doc;
+    try { checked = await checkStaffDiscount(c, doc); } catch (e) { if (e instanceof HttpError) found.push(e.message); else throw e; }
     if (user.status && user.status !== 'Active') found.push(`${user.name}'s account was suspended when the sale arrived.`);
     else if (!canAccess(user.role, 'pos') || !canUseTerminal(user, doc.terminal)) found.push(`${user.name} is not assigned to the ${doc.terminal} terminal.`);
-    let next: POSOrder = doc;
-    try { next = withArrival(doc); } catch (e) {
+    let next: POSOrder = checked;
+    try { next = withArrival(checked); } catch (e) {
       found.push(`Arrival details were not valid and were dropped (${(e as Error).message})`);
       next = { ...doc, arrival: undefined, vehicleReg: undefined };
     }
@@ -679,6 +695,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       if (doc.terminal) doc = { ...doc, terminal: currentTerminalName(doc.terminal) }; // a screen or offline outbox from before the rename
       await checkSaleSession(c, doc);
       await checkDrinksPricing(c, doc, false);
+      doc = await checkStaffDiscount(c, doc);
       requireTerminal(user, doc.terminal);
       doc = { ...withArrival(doc), voided: undefined, returns: undefined, soldBy: user.name, customerAccountName: undefined };
       if (doc.customerAccountId) {
@@ -712,6 +729,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       const left = await accountBalance(c, doc.accountId);
       await audit(c, user, 'Account Payment', `${doc.receiptNumber}: received ${doc.currency} ${doc.amount.toFixed(2)} (USD ${doc.amountUSD.toFixed(2)}) by ${doc.method} on ${account?.accountNumber} ${account?.name}; balance now USD ${left.toFixed(2)}`, 'Finance');
     }
+    if (collection === 'orders' && doc.staffDiscount) await audit(c, user, 'Staff Discount', `${doc.orderNumber}: ${doc.staffDiscount.percent}% staff discount for ${doc.staffDiscount.staffName} at the ${doc.terminal || doc.department} terminal, USD ${doc.staffDiscount.savedUSD.toFixed(2)} off (sale USD ${doc.totalPriceUSD.toFixed(2)})`, doc.department);
     if (collection === 'orders' && doc.customerAccountId) await audit(c, user, 'Account Charge', `${doc.orderNumber} charged to ${doc.customerAccountName}: USD ${doc.totalPriceUSD.toFixed(2)} (${doc.terminal})`, doc.department);
     return;
   }

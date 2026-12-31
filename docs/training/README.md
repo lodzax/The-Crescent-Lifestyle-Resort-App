@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.8.6.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.8.7.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -238,6 +238,8 @@ The bar above the menu now reads *Cafe Bar session opened by ...*. Nothing can b
 In this example two coffees and a croissant come to $32.50; the guest pays $40 cash and gets $7.50 change:
 
 ![A cash sale ready to send](images/pos-cart-cash.png)
+
+**Staff purchase at the Butchery.** Staff buy Butchery items at half price. On the **Butchery** terminal tick **Staff purchase (50% off)**, then choose the **Staff member buying**. Every item on the ticket drops to half price, and the receipt says *Staff purchase: 50% staff discount for* that person and what they saved. The sale is recorded against the staff member and written to the audit log. The discount applies to Butchery items only, and untick the box (or clear the ticket) to go back to full price.
 
 ### 2.3 Receipt and tax invoice
 

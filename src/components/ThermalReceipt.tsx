@@ -4,7 +4,7 @@ import { LOGO_BW } from '../logo';
 import { terminalOf } from '../sales';
 import { POSOrder } from '../types';
 import { vatIncluded } from '../vat';
-import { formatMoney, lineAmount, qtyText, saleOf, ticketTotal } from '../saleMoney';
+import { cents, formatMoney, lineAmount, qtyText, saleOf, ticketTotal } from '../saleMoney';
 import { RECEIPT_CSS } from '../printReceipt';
 
 interface Props {
@@ -62,6 +62,7 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
         ))}
         <div className="rule" />
 
+        {order.staffDiscount && <p className="small">Staff purchase: {order.staffDiscount.percent}% staff discount for {order.staffDiscount.staffName}. You saved {formatMoney(cents(order.staffDiscount.savedUSD * sale.rate), sale.currency)}.</p>}
         {vatRate > 0 && row('Excluding VAT', money(total - vat))}
         {vatRate > 0 && row(`VAT ${vatRate}%`, money(vat))}
         {row(`TOTAL ${sale.currency}`, money(total), 'total')}
