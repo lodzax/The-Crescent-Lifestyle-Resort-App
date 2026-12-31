@@ -43,7 +43,8 @@ import { ARRIVALS, VEHICLE_REG_MAX, normalVehicleReg, terminalOf, vehicleRegProb
 import { ZReportModal } from './ZReportView';
 import { CompanySettings } from '../company';
 import { currencyRates, INITIAL_POS_ITEMS, isStockTracked } from '../data';
-import { atTerminalPrice, DRINKS_MARKUP_PERCENT, hasDrinksMarkup } from '../drinksMarkup';
+import { atTerminalPrice, DRINKS_MARKUP_PERCENT, hasDrinksMarkup, isWeekendDay } from '../drinksMarkup';
+import { today as todayLocal } from '../quotationMoney';
 import { cents, formatMoney, isWeighed, lineAmount, roundQty, ticketTotal } from '../saleMoney';
 import { closingCurrencies, tillCurrencies } from '../currencies';
 import { unpricedStock } from '../menuFromStock';
@@ -143,6 +144,12 @@ export default function POS({ company,
   const [viewMode, setViewMode] = useViewMode('crescent_view_pos');
   // Department Tab Filter (Extended to include Accommodation POS terminal)
   const [showCount, setShowCount] = useState(false);
+  // The till's day decides the weekend price of Cafe Bar drinks; the clock is checked every half minute so it flips at midnight
+  const [clockTick, setClockTick] = useState(0);
+  useEffect(() => { const id = window.setInterval(() => setClockTick(n => n + 1), 30_000); return () => window.clearInterval(id); }, []);
+  const saleDayNow = () => todayLocal();
+  const weekend = isWeekendDay(saleDayNow());
+  void clockTick;
   const [pickedDept, setSelectedDept] = useState<'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Accommodation' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island'>('Restaurant');
   
   // A terminal can only be used while it has a session open
@@ -330,7 +337,7 @@ export default function POS({ company,
         };
         onUpdatePosItem(updated);
         // Keep any copy already in the open cart in sync with the edited item
-        setCart(prev => prev.map(c => (c.posItem.id === updated.id ? { ...c, posItem: atTerminalPrice(updated) } : c)));
+        setCart(prev => prev.map(c => (c.posItem.id === updated.id ? { ...c, posItem: atTerminalPrice(updated, weekend) } : c)));
       }
       closeAddItem();
       return;
@@ -352,6 +359,14 @@ export default function POS({ company,
   
   // Cart state
   const [cart, setCart] = useState<{ posItem: POSItem; quantity: number; notes: string }[]>([]);
+  // Cafe Bar drinks in the cart are priced for the day they are rung up, so the lines follow the clock past midnight
+  const repriced = (lines: typeof cart, weekendNow: boolean) => lines.map(c => {
+    const base = posItems.find(i => i.id === c.posItem.id);
+    return base && hasDrinksMarkup(base) ? { ...c, posItem: atTerminalPrice(base, weekendNow) } : c;
+  });
+  useEffect(() => {
+    setCart(prev => prev.some(c => hasDrinksMarkup(c.posItem) && c.posItem.priceUSD !== repriced([c], weekend)[0].posItem.priceUSD) ? repriced(prev, weekend) : prev);
+  }, [weekend]);
   
   // Chosen billing option
   const [tableOrRoom, setTableOrRoom] = useState('Table 1');
@@ -379,7 +394,7 @@ export default function POS({ company,
   useEffect(() => { setCategoryFilter('All'); }, [selectedDept]);
 
   const q = searchTerm.trim().toLowerCase();
-  const deptItems = posItems.filter(item => item.department === selectedDept).map(atTerminalPrice);
+  const deptItems = posItems.filter(item => item.department === selectedDept).map(i => atTerminalPrice(i, weekend));
   const categoryOptions = Array.from(new Set(deptItems.map(i => i.category))).sort();
 
   // Active items based on department, category and search term
@@ -486,6 +501,14 @@ export default function POS({ company,
   const checkingAccount = useRef(false);
   const handleCheckout = async () => {
     if (cart.length === 0 || checkingAccount.current) return;
+    // The day may have turned since the drinks were added: price them for the day of the sale
+    const nowWeekend = isWeekendDay(saleDayNow());
+    const fresh = repriced(cart, nowWeekend);
+    if (fresh.some((c, n) => c.posItem.priceUSD !== cart[n].posItem.priceUSD)) {
+      setCart(fresh);
+      setOrderError(`Drink prices changed with the day (${nowWeekend ? 'weekend' : 'weekday'} prices). Check the ticket and charge again.`);
+      return;
+    }
     const due = ticketTotal(cart, till.rate);
     if (chargeToAccount && !selectedAccountId) { setOrderError('Choose the customer account to charge.'); return; }
     if (chargeToAccount && cart.some(c => c.posItem.id.startsWith('ACC-'))) { setOrderError('A stay payment cannot be charged to a customer account.'); return; }
@@ -549,6 +572,7 @@ export default function POS({ company,
       customerAccountId: chargeToAccount ? selectedAccountId : undefined,
       customerAccountName: chargeToAccount ? customerAccounts.find(a => a.id === selectedAccountId)?.name : undefined,
       waiterId: effectiveWaiter,
+      saleDay: saleDayNow(),
       timestamp: new Date().toISOString()
     };
 
@@ -1129,8 +1153,8 @@ export default function POS({ company,
               </div>
               {selectedDept === 'Cafe' && newItemCategory === 'Drinks' && (
                 <p className="text-[11px] text-orange-700" role="note">
-                  Drinks are sold at {DRINKS_MARKUP_PERCENT}% above this price on the Cafe Bar terminal
-                  {Number(newItemPrice) > 0 ? `: $${(Math.round(Number(newItemPrice) * (1 + DRINKS_MARKUP_PERCENT / 100) * 100) / 100).toFixed(2)}.` : '.'}
+                  On Saturdays and Sundays, drinks are sold at {DRINKS_MARKUP_PERCENT}% above this price on the Cafe Bar terminal
+                  {Number(newItemPrice) > 0 ? ` ($${(Math.round(Number(newItemPrice) * (1 + DRINKS_MARKUP_PERCENT / 100) * 100) / 100).toFixed(2)})` : ''}. On weekdays they are sold at this price.
                 </p>
               )}
               {needsStock ? (
@@ -1335,7 +1359,7 @@ export default function POS({ company,
                         className={`cursor-pointer hover:bg-orange-50/60 ${soldOut ? 'opacity-55' : ''}`}
                       >
                         <td className="px-3 py-2 font-bold text-slate-800">{item.name}</td>
-                        <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{item.category}{hasDrinksMarkup(item) ? ` · +${DRINKS_MARKUP_PERCENT}%` : ''}{item.custom ? ' · Custom' : ''}</td>
+                        <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{item.category}{hasDrinksMarkup(item) ? (weekend ? ` · +${DRINKS_MARKUP_PERCENT}% weekend` : ` · +${DRINKS_MARKUP_PERCENT}% at weekends`) : ''}{item.custom ? ' · Custom' : ''}</td>
                         <td className={`px-3 py-2 font-bold whitespace-nowrap ${soldOut ? 'text-red-600' : stk.low ? 'text-amber-600' : 'text-emerald-700'}`}>
                           {!stk.tracked ? '-' : !stk.linked ? 'Not in inventory' : stk.stock <= 0 ? 'Out of stock' : `${stk.stock} ${stk.unit}${stk.low ? ' (low)' : ''}`}
                         </td>
@@ -1391,7 +1415,7 @@ export default function POS({ company,
                     <div className="space-y-1">
                       <div className="flex justify-between items-start gap-2">
                         <span className="text-[11px] font-bold text-slate-455 bg-slate-50 border border-slate-150 px-1.5 py-0.2 rounded-lg">
-                          {item.category}{hasDrinksMarkup(item) ? ` · +${DRINKS_MARKUP_PERCENT}%` : ''}{item.custom ? ' · Custom' : ''}
+                          {item.category}{hasDrinksMarkup(item) ? (weekend ? ` · +${DRINKS_MARKUP_PERCENT}% weekend` : ` · +${DRINKS_MARKUP_PERCENT}% at weekends`) : ''}{item.custom ? ' · Custom' : ''}
                         </span>
                         {inCartCount > 0 && (
                           <span className="text-[11px] bg-orange-600 border border-orange-700 text-white font-bold h-4 w-4 rounded-full flex items-center justify-center">

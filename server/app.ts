@@ -11,6 +11,7 @@ import { accountChanges, accountProblem, balanceOf, chargeProblem, paymentProble
 import { lineTotal } from '../src/receiving';
 import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
+import { drinksPriceProblem } from '../src/drinksMarkup';
 import { COUNT_LOCATIONS, canCountStock, countProblem, gram } from '../src/stockCounts';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
 import { AccountPayment, BillingInvoice, CustomerAccount, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockCount, StockCountLocation, StockIssue, Supplier } from '../src/types';
@@ -376,6 +377,20 @@ async function closePosSession(c: PoolConnection, user: SessionUser, id: string,
 }
 
 // A sale is only accepted while its terminal has a session open
+// Cafe Bar drinks carry the weekend markup on Saturdays and Sundays only. The server holds the menu, so it decides what a
+// Drinks line should cost on the day the till says the sale was rung up, and that day must be close to the server's own.
+async function checkDrinksPricing(c: PoolConnection, order: POSOrder, offline: boolean) {
+  const ids = [...new Set(order.items.map(i => i?.posItem?.id).filter((x): x is string => typeof x === 'string'))];
+  const menu = new Map<string, any>();
+  for (const id of ids) { const m = await readRecord<any>(c, 'posItems', id); if (m) menu.set(id, m); }
+  const problem = drinksPriceProblem(order, id => menu.get(id));
+  if (problem) throw new HttpError(409, problem);
+  if (order.saleDay && order.items.some(i => menu.get(i.posItem.id)?.category === 'Drinks' && menu.get(i.posItem.id)?.department === 'Cafe')) {
+    const apart = Math.abs(Date.parse(order.saleDay) - Date.parse(new Date().toISOString().slice(0, 10))) / 86_400_000;
+    if (apart > 1 && !(offline && Date.parse(order.saleDay) < Date.now())) throw new HttpError(409, 'The sale day does not match the date on the server. Check the date on this computer.');
+  }
+}
+
 async function checkSaleSession(c: PoolConnection, order: POSOrder) {
   const session = order.sessionId ? await readRecord<PosSession>(c, 'posSessions', order.sessionId) : null;
   const belongsTo = terminalOf({ ...order, terminal: undefined });
@@ -570,6 +585,8 @@ async function applyOfflineOp(c: PoolConnection, user: SessionUser & { status?: 
     if (!session) found.push('Its POS session is not on the server.');
     else if (session.status !== 'Open') found.push(`Its ${session.terminal} session was already closed when the sale arrived, so the sale is not in that session's Z-report.`);
     else if (session.terminal !== doc.terminal) found.push('Its terminal does not match its session.');
+    // A sale already made cannot be refused, so a Drinks price that breaks the weekend rule is flagged for a manager
+    try { await checkDrinksPricing(c, doc, true); } catch (e) { if (e instanceof HttpError) found.push(e.message); else throw e; }
     if (user.status && user.status !== 'Active') found.push(`${user.name}'s account was suspended when the sale arrived.`);
     else if (!canAccess(user.role, 'pos') || !canUseTerminal(user, doc.terminal)) found.push(`${user.name} is not assigned to the ${doc.terminal} terminal.`);
     let next: POSOrder = doc;
@@ -661,6 +678,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     if (collection === 'orders') {
       if (doc.terminal) doc = { ...doc, terminal: currentTerminalName(doc.terminal) }; // a screen or offline outbox from before the rename
       await checkSaleSession(c, doc);
+      await checkDrinksPricing(c, doc, false);
       requireTerminal(user, doc.terminal);
       doc = { ...withArrival(doc), voided: undefined, returns: undefined, soldBy: user.name, customerAccountName: undefined };
       if (doc.customerAccountId) {
