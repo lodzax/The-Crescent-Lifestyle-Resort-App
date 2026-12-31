@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { ChefHat, Clock, Play, Pause, CheckCircle2, PackageCheck, RotateCcw, Lock, StickyNote } from 'lucide-react';
-import { OperationalRole, OrderStatus, POSOrder, StaffSchedule } from '../types';
+import { InventoryItem, OperationalRole, OrderStatus, POSOrder, StaffSchedule, StockCount } from '../types';
+import DailyStockCount from './DailyStockCount';
 
 interface KitchenProps {
   orders: POSOrder[];
   staff: StaffSchedule[];
   role: OperationalRole;
   onUpdateStatus: (orderId: string, status: OrderStatus) => void;
+  inventory: InventoryItem[];
+  stockCounts: StockCount[];
+  onStockCount: (count: StockCount, adjust: boolean) => void;
 }
 
 // Statuses the kitchen board shows, in workflow order
@@ -41,7 +45,7 @@ const COLUMN_STYLE: Record<string, { head: string; badge: string; border: string
 const minutesSince = (iso: string, now: number) => Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
 const formatAge = (m: number) => (m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min ago` : `${Math.floor(m / 1440)} d ago`);
 
-export default function Kitchen({ orders, staff, role, onUpdateStatus }: KitchenProps) {
+export default function Kitchen({ orders, staff, role, onUpdateStatus, inventory, stockCounts, onStockCount }: KitchenProps) {
   const canManage = role === 'Chef/Kitchen'; // kitchen staff own order status; other roles can only watch
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -137,6 +141,8 @@ export default function Kitchen({ orders, staff, role, onUpdateStatus }: Kitchen
           );
         })}
       </div>
+
+      <DailyStockCount location="Kitchen" inventory={inventory} counts={stockCounts} role={role} onSubmit={onStockCount} />
     </div>
   );
 }

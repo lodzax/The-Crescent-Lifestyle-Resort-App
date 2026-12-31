@@ -25,6 +25,7 @@ export const COLLECTIONS = {
   suppliers: { newestFirst: true },
   customerAccounts: { newestFirst: true },
   accountPayments: { newestFirst: true },
+  stockCounts: { newestFirst: true },
 } as const;
 export type Collection = keyof typeof COLLECTIONS;
 

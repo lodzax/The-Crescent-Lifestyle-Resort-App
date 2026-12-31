@@ -11,6 +11,7 @@ import {
   Coffee,
   ChefHat,
   Beef,
+  ClipboardCheck,
   Award,
   DollarSign,
   AlertCircle,
@@ -35,7 +36,8 @@ import { POSItem, POSOrder, CurrencyType, GuestBooking, CustomerAccount, Operati
 import { uid } from '../utils';
 import CompanyDetails from './CompanyDetails';
 import { LOGO_BW } from '../logo';
-import { PosSession } from '../types';
+import { PosSession, StockCount, StockCountLocation } from '../types';
+import DailyStockCount from './DailyStockCount';
 import { SessionBar, SessionOpenForm } from './PosSessionPanel';
 import { ARRIVALS, VEHICLE_REG_MAX, normalVehicleReg, terminalOf, vehicleRegProblem } from '../sales';
 import { ZReportModal } from './ZReportView';
@@ -57,6 +59,8 @@ interface POSProps {
   orders: POSOrder[];
   bookings: GuestBooking[];
   customerAccounts?: CustomerAccount[]; // accounts a ticket can be charged to
+  stockCounts?: StockCount[]; // daily stock counts, for the Cafe Bar and Butchery terminals
+  onStockCount?: (count: StockCount, adjust: boolean) => void;
   staff: StaffSchedule[];
   role: OperationalRole;
   isOffline: boolean;
@@ -113,6 +117,8 @@ export default function POS({ company,
   orders, 
   bookings, 
   customerAccounts = [],
+  stockCounts = [],
+  onStockCount,
   staff,
   role, 
   isOffline,
@@ -135,6 +141,7 @@ export default function POS({ company,
 }: POSProps) {
   const [viewMode, setViewMode] = useViewMode('crescent_view_pos');
   // Department Tab Filter (Extended to include Accommodation POS terminal)
+  const [showCount, setShowCount] = useState(false);
   const [pickedDept, setSelectedDept] = useState<'Restaurant' | 'Cafe' | 'Butchery' | 'Conferencing' | 'Accommodation' | 'Entrance' | 'Pool' | 'Boma' | 'Mini Island'>('Restaurant');
   
   // A terminal can only be used while it has a session open
@@ -992,6 +999,19 @@ export default function POS({ company,
         </div>
       ) : (
       <>
+
+      {(selectedDept === 'Cafe' || selectedDept === 'Butchery') && onStockCount && (() => {
+        const loc: StockCountLocation = selectedDept === 'Cafe' ? 'Cafe Bar' : 'Butchery';
+        return (
+          <div className="mb-3 space-y-2">
+            <button type="button" onClick={() => setShowCount(v => !v)} aria-expanded={showCount}
+              className="text-xs font-bold flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer">
+              <ClipboardCheck className="h-3.5 w-3.5 text-orange-600" /> {showCount ? 'Hide' : 'Open'} Daily Stock Count
+            </button>
+            {showCount && <DailyStockCount location={loc} inventory={inventory} counts={stockCounts} role={role} onSubmit={onStockCount} />}
+          </div>
+        );
+      })()}
 
       {/* Main split: Menu Item Cards vs Cart Ledger Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">

@@ -80,6 +80,21 @@ export interface StockIssue {
   closeNotes?: string;
 }
 
+// A physical count of one place's stock at the start or end of the day. The server compares it with the stock on record
+// and, when asked, sets the stock to what was counted. Kept as history: it is never edited.
+export type StockCountLocation = 'Kitchen' | 'Cafe Bar' | 'Butchery';
+export interface StockCount {
+  id: string;
+  countNumber: string; // assigned by the server
+  location: StockCountLocation;
+  date: string; // yyyy-mm-dd
+  items: { inventoryId: string; name: string; sku: string; unit: string; system: number; counted: number; variance: number; unitCostUSD: number }[];
+  adjusted: boolean; // stock was set to the counted quantities
+  notes: string;
+  countedBy: string; // set by the server
+  timestamp: string;
+}
+
 // A delivery taken into stock. Kept as history: it is never edited.
 export interface GoodsReceipt {
   id: string;

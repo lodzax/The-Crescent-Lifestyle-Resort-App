@@ -103,6 +103,22 @@ export function movements(accountId: string, orders: POSOrder[], payments: Accou
   return list.sort((a, b) => a.day.localeCompare(b.day) || a.at.localeCompare(b.at));
 }
 
+export interface DueOrder { order: POSOrder; netUSD: number; paidUSD: number; dueUSD: number }
+
+// The orders still owing on an account. Payments settle the oldest orders first, so the amounts due add up to the balance.
+export function outstandingCharges(accountId: string, orders: POSOrder[], payments: AccountPayment[]): DueOrder[] {
+  let credit = cents(paymentsOf(accountId, payments).reduce((s, p) => s + p.amountUSD, 0));
+  const out: DueOrder[] = [];
+  for (const order of [...chargesOf(accountId, orders)].sort((a, b) => a.timestamp.localeCompare(b.timestamp))) {
+    const netUSD = chargeValue(order);
+    if (netUSD <= 0) continue;
+    const paidUSD = Math.min(credit, netUSD);
+    credit = cents(credit - paidUSD);
+    if (cents(netUSD - paidUSD) > 0) out.push({ order, netUSD, paidUSD: cents(paidUSD), dueUSD: cents(netUSD - paidUSD) });
+  }
+  return out;
+}
+
 export interface Statement {
   month: string; // yyyy-mm
   openingUSD: number;

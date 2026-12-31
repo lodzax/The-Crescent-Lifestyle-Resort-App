@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ALL_ROLES, canAccess, canDeleteAccountRecords } from './permissions';
-import { accountChanges, accountProblem, ageingOf, balanceOf, chargeProblem, chargeValue, paymentProblem, statementFor } from './customerAccounts';
+import { accountChanges, accountProblem, ageingOf, balanceOf, chargeProblem, chargeValue, outstandingCharges, paymentProblem, statementFor } from './customerAccounts';
 import { AccountPayment, CustomerAccount, POSOrder } from './types';
 
 const account = (patch: Partial<CustomerAccount> = {}): CustomerAccount => ({
@@ -95,4 +95,12 @@ test('ageing settles the oldest charges first', () => {
 test('edits are described for the audit trail', () => {
   const after = account({ creditLimitUSD: 1000, status: 'On hold', notes: 'x' });
   assert.deepEqual(accountChanges(account(), after), ['credit limit 500 → 1000', 'status Active → On hold', 'notes changed']);
+});
+
+test('orders due: payments settle the oldest orders first and the amounts due add up to the balance', () => {
+  const orders = [order('A', '2026-03-01', 100), order('B', '2026-03-05', 60), order('C', '2026-03-09', 40, { voided: { at: '2026-03-10T08:00:00.000Z', by: 'Ada', reason: 'Wrong' } } as Partial<POSOrder>)];
+  const due = outstandingCharges('CA-1', orders, [payment('P1', '2026-03-12', 130)]);
+  assert.deepEqual(due.map(d => [d.order.id, d.paidUSD, d.dueUSD]), [['B', 30, 30]], 'A is cleared, B is part paid, the voided C is not owed');
+  assert.equal(due.reduce((s, d) => s + d.dueUSD, 0), balanceOf('CA-1', orders, [payment('P1', '2026-03-12', 130)]));
+  assert.deepEqual(outstandingCharges('CA-1', orders, [payment('P1', '2026-03-12', 160)]), [], 'nothing due once paid in full');
 });

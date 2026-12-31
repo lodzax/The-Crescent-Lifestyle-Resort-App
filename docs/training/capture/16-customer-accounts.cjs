@@ -165,10 +165,19 @@ step('16 customer accounts', async (page, c) => {
 
   const part = Math.round(owed / 2 * 100) / 100;
   await page.getByRole('button', { name: 'Record a payment from Baobab Safaris (Pty) Ltd' }).click();
+  const modal = page.getByRole('dialog', { name: /Payment from Baobab/ });
+  await modal.waitFor();
+  const dueList = modal.getByRole('list', { name: 'Orders due' });
+  assert.match(await dueList.innerText(), /Crescent Caesar Salad/, 'the modal lists the orders due with their items');
+  assert.match(await modal.innerText(), new RegExp(`Balance due \\$${owed.toFixed(2).replace('.', '\\.')}`));
   const pf = paymentForm(page);
-  await pf.getByLabel('Amount').fill(String(part));
-  await pf.getByLabel('Reference (deposit slip, transfer no)').fill('EFT-4471');
-  await shot(page, 'accounts-payment', { locator: pf });
+  assert.equal(await pf.getByLabel('Amount tendered').inputValue(), owed.toFixed(2), 'the tendered amount starts at the balance');
+  assert.deepEqual(await pf.getByLabel('Payment method').locator('option').allInnerTexts(), ['Bank Transfer', 'Cash', 'Card', 'Mobile Pay', 'Cheque']);
+  await pf.getByLabel('Payment method').selectOption('Bank Transfer');
+  await pf.getByLabel('Amount tendered').fill(String(part));
+  await pf.getByLabel('Reference (slip, transfer no, cheque no)').fill('EFT-4471');
+  assert.match(await modal.innerText(), /Balance after payment/);
+  await shot(page, 'accounts-payment', { locator: modal });
   await page.getByRole('button', { name: 'Record payment' }).click();
   await page.getByRole('status').filter({ hasText: 'Payment of' }).waitFor();
   await page.getByText('AR-00001').first().waitFor();
@@ -196,6 +205,22 @@ step('16 customer accounts', async (page, c) => {
   const printedPage = await popup.innerText('body');
   assert.match(printedPage, /Statement of account/); assert.match(printedPage, /CA-00001/); assert.match(printedPage, /Crescent Caesar Salad/); assert.match(printedPage, /EFT-4471/);
   await popup.close();
+
+  // Clear the account: tender more than is owed, in cash. Only the balance is taken and the rest is change
+  await page.getByRole('tab', { name: 'Accounts' }).click();
+  await page.getByRole('button', { name: 'Record a payment from Baobab Safaris (Pty) Ltd' }).click();
+  const clear = paymentForm(page);
+  const rest = Math.round((owed - part) * 100) / 100;
+  assert.equal(await clear.getByLabel('Amount tendered').inputValue(), rest.toFixed(2));
+  await clear.getByLabel('Payment method').selectOption('Cash');
+  await clear.getByLabel('Amount tendered').fill(String(rest + 10));
+  assert.match(await page.getByRole('dialog', { name: /Payment from Baobab/ }).innerText(), /Change to give back\s*\$10\.00/);
+  await page.getByRole('button', { name: 'Record payment' }).click();
+  await page.getByRole('status').filter({ hasText: 'The account is cleared' }).waitFor();
+  assert.match(await page.getByRole('status').filter({ hasText: 'The account is cleared' }).innerText(), /Change due: \$10\.00/);
+  const cleared = (await state(admin)).collections.accountPayments;
+  assert.equal(cleared.length, 2);
+  assert.equal(cleared.find(p => p.method === 'Cash').amountUSD, rest, 'only the balance was taken');
   await logout(page);
 
   // ---- A manager voids the charge: the balance follows; accounts with history cannot be deleted ----
@@ -206,7 +231,7 @@ step('16 customer accounts', async (page, c) => {
   await tab(page, 'Customer Accounts');
   await row(page, 'Baobab').waitFor();
   const baobabRow = await row(page, 'Baobab').innerText();
-  assert.match(baobabRow, new RegExp(`-\\$?${part.toFixed(2).replace('.', '\\.')}|\\$-${part.toFixed(2).replace('.', '\\.')}|-?USD ?-?${part.toFixed(2).replace('.', '\\.')}`), `a void leaves the payment as a credit: ${baobabRow}`);
+  assert.match(baobabRow, new RegExp(`-\\$?${owed.toFixed(2).replace('.', '\\.')}|\\$-${owed.toFixed(2).replace('.', '\\.')}|-?USD ?-?${owed.toFixed(2).replace('.', '\\.')}`), `a void leaves the payment as a credit: ${baobabRow}`);
   r = await api('POST', '/changes', { batchId: 'BT-delacc', ops: [{ type: 'delete', collection: 'customerAccounts', id: baobab.id }] }, neo);
   assert.equal(r.status, 409); assert.match(r.json.error, /Closed instead/);
   await page.getByRole('button', { name: 'Delete Moyo Family Trust' }).click();

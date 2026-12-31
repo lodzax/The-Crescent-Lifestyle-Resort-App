@@ -33,7 +33,7 @@ import { motion, AnimatePresence } from 'motion/react';
 // Import Types
 import { 
   GuestBooking, 
-  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, StockIssue, Supplier, CustomerAccount, AccountPayment, 
+  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, StockIssue, StockCount, Supplier, CustomerAccount, AccountPayment, 
   POSItem, 
   POSOrder, 
   StaffSchedule, 
@@ -132,6 +132,7 @@ export default function App() {
   const [customerAccounts, setCustomerAccounts] = useState<CustomerAccount[]>([]);
   const [accountPayments, setAccountPayments] = useState<AccountPayment[]>([]);
   const [stockIssues, setStockIssues] = useState<StockIssue[]>([]);
+  const [stockCounts, setStockCounts] = useState<StockCount[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [posSessions, setPosSessions] = useState<PosSession[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
@@ -176,6 +177,7 @@ export default function App() {
     setGoodsReceipts(c.goodsReceived);
     setQuotations(c.quotations);
     setStockIssues(c.stockIssues || []);
+    setStockCounts(c.stockCounts || []);
     setSuppliers(c.suppliers || []);
     setExpenses(c.expenses || []); // a copy saved by an older version of the app has none
     setCustomerAccounts(c.customerAccounts || []);
@@ -368,6 +370,11 @@ export default function App() {
   const handleIssueStock = (issue: StockIssue) => {
     setStockIssues(prev => [issue, ...prev]);
     syncRef.current?.add('stockIssues', issue);
+  };
+  // The server compares the count with the stock on record, numbers it and (when asked) sets the stock to the count
+  const handleRecordStockCount = (count: StockCount, adjust: boolean) => {
+    setStockCounts(prev => [count, ...prev]);
+    syncRef.current?.add('stockCounts', { ...count, adjust });
   };
   const handleCloseIssue = (issue: StockIssue) => {
     const closed: StockIssue = { ...issue, status: 'Closed' };
@@ -1222,6 +1229,8 @@ export default function App() {
                     onUpdateBookingDetails={handleUpdateBookingDetails}
                     onUpdateBookingStatus={handleUpdateBookingStatus}
                     onAddMessage={appendLog}
+                    stockCounts={stockCounts}
+                    onStockCount={handleRecordStockCount}
                     onPayBookingAccommodation={(id, amount, method, currency) => handlePayBookingAccommodation(id, amount, method, currency, true)}
                   />
                 )}
@@ -1258,6 +1267,9 @@ export default function App() {
                     staff={staff}
                     role={currentRole}
                     onUpdateStatus={handleUpdateOrderStatus}
+                    inventory={inventory}
+                    stockCounts={stockCounts}
+                    onStockCount={handleRecordStockCount}
                   />
                 )}
 

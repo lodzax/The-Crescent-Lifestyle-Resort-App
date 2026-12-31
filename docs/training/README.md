@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.8.3.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.8.4.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -511,6 +511,17 @@ came in.
 
 > Read the yellow notes aloud during training: they carry the guest's cooking requests.
 
+### 4.1 Daily Stock Count
+
+Below the board, **Daily Stock Count: Kitchen** lists the Restaurant stock items with the quantity on record.
+
+1. Count what is on the shelves and type each quantity in **Counted**. Items left blank are not counted. The **Difference** shows at once: *Matches*, or a shortage (red) or surplus.
+2. Add a note if there is a reason (for example *spoiled in the cold room*).
+3. Leave **Set stock to the counted quantities** ticked to correct the stock to your count, or untick it to record the difference only.
+4. Press **Record count**. It gets a number such as *SC-00001* and is written to the audit log.
+
+The banner shows whether the stock has been counted today and by whom. **Recent counts** lists the last five with every difference. A count cannot be edited or deleted. The **Cafe Bar** and **Butchery** terminals have the same count: press **Open Daily Stock Count** above the menu. Finance can read counts but not record one.
+
 ---
 
 ## Module 5: Stock
@@ -806,9 +817,11 @@ An account with charges or payments is closed, not deleted.
 
 **Record a payment**
 
-1. Press **Payment** on the account. The amount offered is the whole balance: change it for a part payment.
-2. Choose the **Date received**, the **Currency** (it is recorded in US dollars at the rate in Settings), **Paid by**, and type the deposit slip or transfer number as the **Reference**.
-3. Press **Record payment**. It gets a receipt number such as *AR-00001* and the balance goes down.
+1. Press **Payment** on the account. A window opens with every **order due**: its number, date, terminal, what was bought and what is still owing, with the **Balance due** underneath. Payments settle the oldest orders first.
+2. Choose the **Payment method** and the **Currency** (it is recorded in US dollars at the rate in Settings).
+3. Type the **Amount tendered**. It starts at the whole balance, so just press **Record payment** to clear the account. Type less for a part payment, or press **Pay in full** to put the balance back. The window shows how much is applied and the balance after.
+4. If the customer hands over more than is owed, only the balance is taken and the window shows the **Change to give back**.
+5. Add the deposit slip or transfer number as the **Reference**, then press **Record payment**. It gets a receipt number such as *AR-00001*, and the account shows *The account is cleared* when nothing is left.
 
 ![Recording a payment](images/accounts-payment.png)
 

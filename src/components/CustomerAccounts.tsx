@@ -3,13 +3,13 @@ import { BookUser, Plus, Pencil, Trash2, Search, Download, Printer, Banknote, X 
 import { AccountKind, AccountPayment, AccountStatus, CurrencyType, CustomerAccount, OperationalRole, POSOrder } from '../types';
 import { CompanySettings, companyLines } from '../company';
 import { currencyRates } from '../data';
-import { cents } from '../saleMoney';
+import { cents, lineAmount, qtyText } from '../saleMoney';
 import { expenseCurrencies, knownCurrencies } from '../currencies';
 import { formatAmount } from '../invoiceMoney';
 import { today } from '../quotationMoney';
 import { canDeleteAccountRecords } from '../permissions';
 import {
-  ACCOUNT_KINDS, ACCOUNT_STATUSES, ACCOUNT_TERMS, PAYMENT_METHODS, accountProblem, ageingOf, balanceOf, filterAccounts, paymentProblem, statementFor, Statement,
+  ACCOUNT_KINDS, ACCOUNT_STATUSES, ACCOUNT_TERMS, PAYMENT_METHODS, accountProblem, ageingOf, balanceOf, filterAccounts, outstandingCharges, paymentProblem, statementFor, Statement,
 } from '../customerAccounts';
 import { toUSD, monthLabel } from '../expenses';
 import { exportToCSV, uid } from '../utils';
@@ -154,21 +154,30 @@ export default function CustomerAccounts({ accounts, orders, payments, role, com
   };
   const currencies = expenseCurrencies(company).filter(c => rates.some(r => r.code === c));
   const payRate = pay ? (pay.currency === 'USD' ? 1 : rates.find(r => r.code === pay.currency)?.rate || 0) : 0;
-  const payNum = pay ? Number(pay.amount) : 0;
-  const payPreview = payNum > 0 && payRate > 0 ? toUSD(payNum, payRate) : 0;
+  const tendered = pay ? Number(pay.amount) : 0;
+  const due = useMemo(() => current ? outstandingCharges(current.account.id, orders, payments) : [], [current, orders, payments]);
+  // Only what is owed is taken: anything tendered above the balance is change
+  const tenderedUSD = payRate > 0 && tendered > 0 ? toUSD(tendered, payRate) : 0;
+  const appliedUSD = current ? Math.min(tenderedUSD, Math.max(0, current.balance)) : 0;
+  const clears = !!current && appliedUSD > 0 && cents(current.balance - appliedUSD) <= 0.005;
+  const appliedCur = appliedUSD <= 0 ? 0 : clears && tenderedUSD > appliedUSD ? cents(appliedUSD * payRate) : cents(Math.min(tendered, appliedUSD * payRate));
+  const changeCur = tendered > 0 && tenderedUSD > appliedUSD ? cents(tendered - appliedCur) : 0;
+  const balanceInCur = current && payRate > 0 ? cents(Math.max(0, current.balance) * payRate) : 0;
 
   const submitPayment = (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!pay || !current) return;
     if (!(payRate > 0)) return setError(`There is no ${pay.currency} rate. An administrator can set it in Settings.`);
+    if (!(current.balance > 0)) return setError('This account owes nothing.');
+    if (!(appliedUSD > 0)) return setError('Enter the amount tendered.');
     const payment: AccountPayment = {
-      id: uid('AP'), receiptNumber: '', accountId: current.account.id, date: pay.date, amount: cents(payNum), currency: pay.currency, exchangeRate: payRate,
-      amountUSD: toUSD(cents(payNum), payRate), method: pay.method, reference: pay.reference.trim(), notes: pay.notes.trim(), receivedBy: '', timestamp: new Date().toISOString(),
+      id: uid('AP'), receiptNumber: '', accountId: current.account.id, date: pay.date, amount: appliedCur, currency: pay.currency, exchangeRate: payRate,
+      amountUSD: clears ? cents(current.balance) : toUSD(appliedCur, payRate), method: pay.method, reference: pay.reference.trim(), notes: pay.notes.trim(), receivedBy: '', timestamp: new Date().toISOString(),
     };
     const problem = paymentProblem(payment, knownCurrencies(company));
     if (problem) return setError(problem);
     onAddPayment(payment);
-    flash(`Payment of ${formatAmount(payment.amount, payment.currency)} from ${current.account.name} recorded.`);
+    flash(`Payment of ${formatAmount(payment.amount, payment.currency)} from ${current.account.name} recorded.${clears ? ' The account is cleared.' : ''}${changeCur > 0 ? ` Change due: ${formatAmount(changeCur, pay.currency)}.` : ''}`);
     setPay(null);
   };
 
@@ -265,38 +274,94 @@ export default function CustomerAccounts({ accounts, orders, payments, role, com
         )}
 
         {pay && current && (
-          <form onSubmit={submitPayment} aria-label="Account payment" className="bg-white rounded-xl border border-slate-200/70 shadow-sm p-4 space-y-3">
-            <div className="flex justify-between items-center">
-              <h3 className="text-sm font-bold text-slate-900">Record a payment from {current.account.name} <span className="font-normal text-slate-500">(owing {usd(current.balance)})</span></h3>
-              <button type="button" onClick={() => { setPay(null); setError(''); }} aria-label="Close form" className="text-slate-400 hover:text-slate-800 cursor-pointer"><X className="h-4 w-4" /></button>
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center overflow-y-auto p-4" onMouseDown={e => { if (e.target === e.currentTarget) { setPay(null); setError(''); } }}
+            onKeyDown={e => { if (e.key === 'Escape') { setPay(null); setError(''); } }}>
+            <div role="dialog" aria-modal="true" aria-label={`Payment from ${current.account.name}`} className="bg-white rounded-xl shadow-xl w-full max-w-3xl my-6 p-5 space-y-4">
+              <div className="flex justify-between items-start gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Payment from {current.account.name}</h3>
+                  <p className="text-xs text-slate-500">{current.account.accountNumber} · Terms: {current.account.paymentTerms}</p>
+                </div>
+                <button type="button" onClick={() => { setPay(null); setError(''); }} aria-label="Close payment" className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"><X className="h-4 w-4" /></button>
+              </div>
+
+              <div>
+                <h4 className="text-xs font-bold text-slate-700 mb-1">Orders due ({due.length})</h4>
+                {due.length === 0 ? <p className="text-xs text-slate-500">No orders are owing on this account.</p> : (
+                  <div className="max-h-72 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100" role="list" aria-label="Orders due">
+                    {due.map(d => (
+                      <div key={d.order.id} role="listitem" className="p-2.5 text-xs space-y-1.5">
+                        <div className="flex justify-between gap-3">
+                          <div>
+                            <span className="font-bold text-slate-900">{d.order.orderNumber}</span>{' '}
+                            <span className="text-slate-500">{new Date(d.order.timestamp).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · {d.order.department}{d.order.tableOrRoom ? ` (${d.order.tableOrRoom})` : ''}</span>
+                            {(d.order.customerName || d.order.soldBy) && <div className="text-slate-500">{d.order.customerName ? `For ${d.order.customerName}` : ''}{d.order.customerName && d.order.soldBy ? ' · ' : ''}{d.order.soldBy ? `Rung up by ${d.order.soldBy}` : ''}</div>}
+                          </div>
+                          <div className="text-right whitespace-nowrap">
+                            <div className="font-bold text-slate-900">{usd(d.dueUSD)} due</div>
+                            {d.paidUSD > 0 && <div className="text-slate-500">of {usd(d.netUSD)}, {usd(d.paidUSD)} paid</div>}
+                          </div>
+                        </div>
+                        <table className="w-full text-[11px] text-slate-600">
+                          <tbody>
+                            {d.order.items.map((i, n) => (
+                              <tr key={n}>
+                                <td className="py-0.5">{i.posItem.name}{i.notes ? <span className="text-slate-400"> [{i.notes}]</span> : null}</td>
+                                <td className="text-right whitespace-nowrap">{qtyText(i)} x {usd(i.posItem.priceUSD)}</td>
+                                <td className="text-right whitespace-nowrap w-20">{usd(lineAmount(i.posItem.priceUSD, i.quantity, 1))}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {(d.order.returns || []).length > 0 && <p className="text-[11px] text-slate-500">Returns credited: {usd(cents((d.order.returns || []).reduce((s, r) => s + r.amountUSD, 0)))}</p>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="text-sm font-bold text-slate-900 text-right mt-1.5">Balance due {usd(current.balance)}</p>
+              </div>
+
+              <form onSubmit={submitPayment} aria-label="Account payment" className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <label className={label}>Payment method
+                    <select value={pay.method} onChange={e => setPay({ ...pay, method: e.target.value })} className={input}>{PAYMENT_METHODS.map(m => <option key={m}>{m}</option>)}</select>
+                  </label>
+                  <label className={label}>Currency
+                    <select value={pay.currency} onChange={e => {
+                      const code = e.target.value as CurrencyType;
+                      const rate = code === 'USD' ? 1 : rates.find(r => r.code === code)?.rate || 0;
+                      setPay({ ...pay, currency: code, amount: current.balance > 0 && rate > 0 ? cents(current.balance * rate).toFixed(2) : '' });
+                    }} className={input}>{currencies.map(c => <option key={c}>{c}</option>)}</select>
+                  </label>
+                  <label className={label}>Amount tendered
+                    <input type="number" required inputMode="decimal" min="0.01" step="0.01" value={pay.amount} onChange={e => setPay({ ...pay, amount: e.target.value })} className={input} />
+                  </label>
+                  <label className={label}>Date received
+                    <input type="date" required value={pay.date} max={today()} onChange={e => setPay({ ...pay, date: e.target.value })} className={input} />
+                  </label>
+                  <label className={label}>Reference (slip, transfer no, cheque no)
+                    <input maxLength={60} value={pay.reference} onChange={e => setPay({ ...pay, reference: e.target.value })} className={input} />
+                  </label>
+                  <label className={`${label} sm:col-span-2`}>Notes
+                    <input maxLength={500} value={pay.notes} onChange={e => setPay({ ...pay, notes: e.target.value })} className={input} />
+                  </label>
+                  <div className="self-end pb-1">
+                    <button type="button" onClick={() => setPay({ ...pay, amount: balanceInCur > 0 ? balanceInCur.toFixed(2) : '' })} className={button}>Pay in full</button>
+                  </div>
+                </div>
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs space-y-0.5" aria-live="polite">
+                  <div className="flex justify-between"><span>Applied to the account</span><strong>{appliedUSD > 0 ? `${usd(appliedUSD)}${pay.currency !== 'USD' ? ` (${formatAmount(appliedCur, pay.currency)} at ${payRate} per USD)` : ''}` : '-'}</strong></div>
+                  <div className="flex justify-between"><span>Balance after payment</span><strong>{usd(cents(Math.max(0, current.balance) - appliedUSD))}{clears ? ' (cleared)' : ''}</strong></div>
+                  {changeCur > 0 && <div className="flex justify-between text-amber-700"><span>Change to give back</span><strong>{formatAmount(changeCur, pay.currency)}</strong></div>}
+                </div>
+                {error && <p role="alert" className="text-xs text-rose-600">{error}</p>}
+                <div className="flex gap-2">
+                  <button type="submit" disabled={!(current.balance > 0)} className={`${primary} disabled:opacity-40 disabled:cursor-not-allowed`}>Record payment</button>
+                  <button type="button" onClick={() => { setPay(null); setError(''); }} className={button}>Cancel</button>
+                </div>
+              </form>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <label className={label}>Date received
-                <input type="date" required value={pay.date} max={today()} onChange={e => setPay({ ...pay, date: e.target.value })} className={input} />
-              </label>
-              <label className={label}>Amount
-                <input type="number" required inputMode="decimal" min="0.01" step="0.01" value={pay.amount} onChange={e => setPay({ ...pay, amount: e.target.value })} className={input} />
-              </label>
-              <label className={label}>Currency
-                <select value={pay.currency} onChange={e => setPay({ ...pay, currency: e.target.value as CurrencyType })} className={input}>{currencies.map(c => <option key={c}>{c}</option>)}</select>
-              </label>
-              <label className={label}>Paid by
-                <select value={pay.method} onChange={e => setPay({ ...pay, method: e.target.value })} className={input}>{PAYMENT_METHODS.map(m => <option key={m}>{m}</option>)}</select>
-              </label>
-              <label className={label}>Reference (deposit slip, transfer no)
-                <input maxLength={60} value={pay.reference} onChange={e => setPay({ ...pay, reference: e.target.value })} className={input} />
-              </label>
-              <label className={`${label} sm:col-span-2`}>Notes
-                <input maxLength={500} value={pay.notes} onChange={e => setPay({ ...pay, notes: e.target.value })} className={input} />
-              </label>
-              <p className="text-xs text-slate-500 self-end pb-2">{pay.currency !== 'USD' && payPreview > 0 ? `${usd(payPreview)} at ${payRate} ${pay.currency} per USD. ` : ''}{payPreview > 0 ? `Balance after: ${usd(cents(current.balance - (pay.currency === 'USD' ? payNum : payPreview)))}` : ''}</p>
-            </div>
-            {error && <p role="alert" className="text-xs text-rose-600">{error}</p>}
-            <div className="flex gap-2">
-              <button type="submit" className={primary}>Record payment</button>
-              <button type="button" onClick={() => { setPay(null); setError(''); }} className={button}>Cancel</button>
-            </div>
-          </form>
+          </div>
         )}
       </div>
 

@@ -11,8 +11,9 @@ import { accountChanges, accountProblem, balanceOf, chargeProblem, paymentProble
 import { lineTotal } from '../src/receiving';
 import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
+import { COUNT_LOCATIONS, canCountStock, countProblem, gram } from '../src/stockCounts';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
-import { AccountPayment, BillingInvoice, CustomerAccount, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockIssue, Supplier } from '../src/types';
+import { AccountPayment, BillingInvoice, CustomerAccount, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockCount, StockCountLocation, StockIssue, Supplier } from '../src/types';
 import { closingCurrencies, currenciesProblem, knownCurrencies, tillCurrencies } from '../src/currencies';
 import { buildZReport } from '../src/zReport';
 import { DEFAULT_COMPANY } from '../src/company';
@@ -256,6 +257,35 @@ async function issueStock(c: PoolConnection, user: SessionUser, doc: any): Promi
   return issue;
 }
 
+// A daily stock count. The server reads the stock on record at this moment, works out each variance, and (when asked)
+// sets the stock to what was counted, all in one step.
+async function countStock(c: PoolConnection, user: SessionUser, doc: any) {
+  const problem = countProblem(doc);
+  if (problem) throw new HttpError(400, problem);
+  if (!canCountStock(user.role, doc.location)) throw new HttpError(403, `Your role cannot count the ${doc.location} stock.`);
+  const adjust = doc.adjust !== false;
+  const items: StockCount['items'] = [];
+  for (const line of doc.items) {
+    const item = await readRecord<InventoryItem>(c, 'inventory', line.inventoryId);
+    if (!item) throw new HttpError(409, 'An item on this count is no longer in inventory.');
+    if (item.department !== COUNT_LOCATIONS[doc.location as StockCountLocation].department) throw new HttpError(400, `${item.name} is not ${doc.location} stock.`);
+    const variance = gram(line.counted - item.stock);
+    items.push({ inventoryId: item.id, name: item.name, sku: item.sku, unit: item.unit, system: item.stock, counted: line.counted, variance, unitCostUSD: item.unitCostUSD });
+    if (adjust && variance !== 0) {
+      const next = { ...item, stock: line.counted, lastUpdated: new Date().toISOString() };
+      await c.query("UPDATE records SET data = ?, version = version + 1 WHERE collection = 'inventory' AND id = ?", [JSON.stringify(next), item.id]);
+    }
+  }
+  const count: StockCount = {
+    id: doc.id, countNumber: await nextCounted(c, 'stockCountSeq', 'SC-'), location: doc.location, date: doc.date, items, adjusted: adjust,
+    notes: (doc.notes || '').trim(), countedBy: user.name, timestamp: new Date().toISOString(),
+  };
+  const off = items.filter(i => i.variance !== 0);
+  const value = Math.round(items.reduce((s, i) => s + i.variance * i.unitCostUSD, 0) * 100) / 100;
+  await audit(c, user, 'Stock Count', `${count.countNumber} ${count.location} ${count.date}: ${items.length} items counted, ${off.length} with a variance${off.length ? ` (${off.map(i => `${i.name} ${i.variance > 0 ? '+' : ''}${i.variance} ${i.unit}`).join(', ')}; USD ${value.toFixed(2)})` : ''}; stock ${adjust ? 'set to the count' : 'left as it was'}`, 'Inventory');
+  return count;
+}
+
 // Closing an issue: what came back goes onto the shelf again, what was wasted is written off, the rest was used
 async function closeIssue(c: PoolConnection, user: SessionUser, current: StockIssue, submitted: any): Promise<StockIssue> {
   if (current.status !== 'Open') throw new HttpError(409, 'This issue is already closed.');
@@ -492,6 +522,8 @@ async function checkCashierChange(c: PoolConnection, user: SessionUser, op: Op, 
   const { type, collection, id } = op;
   if (collection === 'audits' || collection === 'notifications' || (collection === 'orders' && type === 'insert')) return;
   const refused = new HttpError(403, 'Cashiers can only record sales.');
+  // A cashier may count the stock of a terminal they are assigned to
+  if (collection === 'stockCounts' && type === 'insert') { if (op.data?.location === 'Cafe Bar' || op.data?.location === 'Butchery') { requireTerminal(user, op.data.location); return; } throw refused; }
   if (!withSale) throw refused;
   if (collection === 'invoices') return;
   if (type !== 'update' || (collection !== 'inventory' && collection !== 'bookings')) throw refused;
@@ -608,6 +640,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   if (collection === 'suppliers') await checkSupplierChange(c, user, type, op);
   if (collection === 'customerAccounts') await checkAccountChange(c, user, type, op);
   if (collection === 'accountPayments') await checkAccountPayment(c, user, type, op);
+  if (collection === 'stockCounts' && type !== 'insert') throw new HttpError(403, 'A stock count is history and cannot be changed.');
   if (collection === 'stockIssues' && !canIssueStock(user.role)) throw new HttpError(403, 'Your role cannot issue stock.');
   if (collection === 'inventory' && type !== 'delete') checkInventoryFields(op.data);
   if (collection === 'posSessions') throw new HttpError(403, 'POS sessions are opened and closed from the Point of Sale.');
@@ -637,6 +670,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     }
     if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
     if (collection === 'stockIssues') doc = await issueStock(c, user, doc);
+    if (collection === 'stockCounts') doc = await countStock(c, user, doc);
     if (collection === 'suppliers') doc = { ...doc, name: doc.name.trim(), formerNames: undefined, createdBy: user.name, timestamp: new Date().toISOString(), updatedBy: undefined, updatedAt: undefined };
     if (collection === 'customerAccounts') doc = { ...doc, name: doc.name.trim(), accountNumber: await nextCounted(c, 'accountSeq', 'CA-'), createdBy: user.name, timestamp: new Date().toISOString(), updatedBy: undefined, updatedAt: undefined };
     if (collection === 'accountPayments') doc = { ...doc, receiptNumber: await nextCounted(c, 'accountReceiptSeq', 'AR-'), receivedBy: user.name, timestamp: new Date().toISOString() };
