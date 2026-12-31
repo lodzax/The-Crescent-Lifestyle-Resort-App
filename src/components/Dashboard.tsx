@@ -27,6 +27,9 @@ import {
 } from 'lucide-react';
 import { GuestBooking, InventoryItem, POSOrder, BillingInvoice, OperationalRole } from '../types';
 import ArrivalMap from './ArrivalMap';
+import { TERMINALS, localDay, terminalOf } from '../sales';
+import { cents } from '../saleMoney';
+import { today } from '../quotationMoney';
 
 interface DashboardProps {
   bookings: GuestBooking[];
@@ -80,6 +83,20 @@ export default function Dashboard({
   const clearFilters = () => { setQuery(''); setDeptFilter('All'); setFacilityFilter('All'); setStatusFilter('All'); };
   const selectCls = (active: boolean) =>
     `text-sm py-2 px-2.5 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-300 ${active ? 'border-indigo-400 bg-indigo-50 text-indigo-700 font-medium' : 'border-slate-200 bg-white text-slate-700'}`;
+
+  // Total sales per POS terminal, net of voids and returns (the orders arrive already netted), in US dollars.
+  // Sales charged to rooms and customer accounts count as sales, whether or not they are paid yet.
+  const [salesPeriod, setSalesPeriod] = useState<'today' | 'month' | 'all'>('today');
+  const showTerminalSales = canNavigate('sales') || canNavigate('zreports');
+  const terminalSales = useMemo(() => {
+    const day = today();
+    const inPeriod = (iso: string) => salesPeriod === 'all' || (salesPeriod === 'today' ? localDay(iso) === day : localDay(iso).slice(0, 7) === day.slice(0, 7));
+    return TERMINALS.map(name => {
+      const own = orders.filter(o => terminalOf(o) === name && inPeriod(o.timestamp));
+      return { name, receipts: own.length, totalUSD: cents(own.reduce((s, o) => s + o.totalPriceUSD, 0)) };
+    });
+  }, [orders, salesPeriod]);
+  const allTerminalsUSD = cents(terminalSales.reduce((s, t) => s + t.totalUSD, 0));
 
   // Calculations
   const activeBookings = bookings.filter(b => b.status === 'Confirmed' || b.status === 'Pending');
@@ -210,6 +227,30 @@ export default function Dashboard({
           </div>
         </div>
       </div>
+
+      {showTerminalSales && (
+        <section aria-label="Total sales by POS terminal" className="space-y-2" id="terminal-sales">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">Total sales by POS terminal <span className="font-normal text-slate-500">· ${allTerminalsUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} in all</span></h3>
+            <div role="group" aria-label="Sales period" className="flex gap-1.5">
+              {([['today', 'Today'], ['month', 'This month'], ['all', 'All time']] as const).map(([id, text]) => (
+                <button key={id} type="button" onClick={() => setSalesPeriod(id)} aria-pressed={salesPeriod === id}
+                  className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border cursor-pointer ${salesPeriod === id ? 'bg-brand-800 text-gold-100 border-brand-800' : 'border-slate-200 bg-white hover:bg-slate-100'}`}>{text}</button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+            {terminalSales.map(t => (
+              <div key={t.name} onClick={() => onNavigate('sales')} data-testid={`terminal-sales-${t.name}`}
+                className={`${canNavigate('sales') ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-md' : 'cursor-default'} bg-white border border-slate-200/70 border-l-4 ${t.totalUSD > 0 ? 'border-l-emerald-500' : 'border-l-slate-200'} rounded-xl p-3.5 shadow-sm transition-all`}>
+                <p className="text-[11px] font-semibold text-slate-500 flex items-center gap-1"><DollarSign className="h-3 w-3" /> {t.name}</p>
+                <p className="text-lg font-bold text-slate-900 mt-0.5 whitespace-nowrap">${t.totalUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                <p className="text-[11px] text-slate-400">{t.receipts} receipt{t.receipts === 1 ? '' : 's'}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Main Grid: Live Events & Urgent Tasks vs Quick Room Occupancy Map */}
       <div className="grid grid-cols-1 gap-4">
