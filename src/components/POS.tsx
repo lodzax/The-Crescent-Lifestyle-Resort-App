@@ -147,6 +147,13 @@ export default function POS({ company,
   const [showCount, setShowCount] = useState(false);
   const [staffPurchase, setStaffPurchase] = useState(false);
   const [staffBuyerId, setStaffBuyerId] = useState('');
+  // The discount only takes effect once a manager has approved it for this staff member
+  const [staffApproval, setStaffApproval] = useState<{ approvalId: string; approvedBy: string; staffId: string } | null>(null);
+  const [mgrEmail, setMgrEmail] = useState('');
+  const [mgrPassword, setMgrPassword] = useState('');
+  const [approving, setApproving] = useState(false);
+  const [approvalError, setApprovalError] = useState('');
+  const staffDiscountOn = staffPurchase && !!staffApproval && staffApproval.staffId === staffBuyerId;
   // The till's day decides the weekend price of Cafe Bar drinks; the clock is checked every half minute so it flips at midnight
   const [clockTick, setClockTick] = useState(0);
   useEffect(() => { const id = window.setInterval(() => setClockTick(n => n + 1), 30_000); return () => window.clearInterval(id); }, []);
@@ -364,7 +371,7 @@ export default function POS({ company,
   const [cart, setCart] = useState<{ posItem: POSItem; quantity: number; notes: string }[]>([]);
   // Cafe Bar drinks in the cart are priced for the day they are rung up, so the lines follow the clock past midnight
   // The same goes for Butchery meat when the ticket is a staff purchase
-  const repriced = (lines: typeof cart, weekendNow: boolean, staffNow = staffPurchase) => lines.map(c => {
+  const repriced = (lines: typeof cart, weekendNow: boolean, staffNow = staffDiscountOn) => lines.map(c => {
     const base = posItems.find(i => i.id === c.posItem.id);
     if (!base) return c;
     const price = atStaffPrice(atTerminalPrice(base, weekendNow), staffNow && base.department === 'Butchery').priceUSD;
@@ -372,7 +379,7 @@ export default function POS({ company,
   });
   useEffect(() => {
     setCart(prev => { const next = repriced(prev, weekend); return next.some((c, n) => c !== prev[n]) ? next : prev; });
-  }, [weekend, staffPurchase]);
+  }, [weekend, staffDiscountOn]);
   
   // Chosen billing option
   const [tableOrRoom, setTableOrRoom] = useState('Table 1');
@@ -400,7 +407,7 @@ export default function POS({ company,
   useEffect(() => { setCategoryFilter('All'); }, [selectedDept]);
 
   const q = searchTerm.trim().toLowerCase();
-  const deptItems = posItems.filter(item => item.department === selectedDept).map(i => atStaffPrice(atTerminalPrice(i, weekend), staffPurchase && selectedDept === 'Butchery'));
+  const deptItems = posItems.filter(item => item.department === selectedDept).map(i => atStaffPrice(atTerminalPrice(i, weekend), staffDiscountOn && selectedDept === 'Butchery'));
   const categoryOptions = Array.from(new Set(deptItems.map(i => i.category))).sort();
 
   // Active items based on department, category and search term
@@ -490,7 +497,8 @@ export default function POS({ company,
     setCart(cart.map(c => c.posItem.id === itemId ? { ...c, notes } : c));
   };
 
-  const clearCart = () => { setStaffPurchase(false); setStaffBuyerId(''); setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); resetTill(); resetArrival(); };
+  const resetStaffDiscount = () => { setStaffPurchase(false); setStaffBuyerId(''); setStaffApproval(null); setMgrEmail(''); setMgrPassword(''); setApprovalError(''); };
+  const clearCart = () => { resetStaffDiscount(); setCart([]); setOrderError(''); closeAddItem(); closeEditStay(); resetTill(); resetArrival(); };
 
   // The terminal on screen was taken off this user: drop its ticket and move to one they still have
   useEffect(() => {
@@ -510,6 +518,7 @@ export default function POS({ company,
     // The day may have turned since the drinks were added: price them for the day of the sale
     const nowWeekend = isWeekendDay(saleDayNow());
     if (staffPurchase && !staffBuyerId) { setOrderError('Choose the staff member who is buying.'); return; }
+    if (staffPurchase && !staffDiscountOn) { setOrderError("The staff discount needs a manager's approval. Press Ask manager to approve."); return; }
     const fresh = repriced(cart, nowWeekend);
     if (fresh.some((c, n) => c.posItem.priceUSD !== cart[n].posItem.priceUSD)) {
       setCart(fresh);
@@ -566,7 +575,7 @@ export default function POS({ company,
       id: uid('O'),
       orderNumber,
       department: selectedDept === 'Accommodation' ? 'Conferencing' : selectedDept,
-      items: cart,
+      items: staffDiscountOn ? cart.map(c => ({ ...c, listPriceUSD: posItems.find(i => i.id === c.posItem.id)?.priceUSD })) : cart,
       status: ['Butchery', 'Pool', 'Mini Island'].includes(selectedDept) ? 'Completed' : 'Pending', // Meat cuts, pool and island services complete immediately; dining goes to chef cooking
       tableOrRoom: tableIdentifier,
       customerName: customerName.trim()
@@ -580,9 +589,9 @@ export default function POS({ company,
       customerAccountName: chargeToAccount ? customerAccounts.find(a => a.id === selectedAccountId)?.name : undefined,
       waiterId: effectiveWaiter,
       saleDay: saleDayNow(),
-      staffDiscount: staffPurchase && selectedDept === 'Butchery' ? (() => {
+      staffDiscount: staffDiscountOn && selectedDept === 'Butchery' ? (() => {
         const buyer = staff.find(s => s.id === staffBuyerId);
-        return { percent: STAFF_DISCOUNT_PERCENT, staffId: staffBuyerId, staffName: buyer?.staffName || '', savedUSD: discountSaved({ items: cart }, id => posItems.find(i => i.id === id)) };
+        return { percent: STAFF_DISCOUNT_PERCENT, staffId: staffBuyerId, staffName: buyer?.staffName || '', savedUSD: discountSaved({ items: cart }, id => posItems.find(i => i.id === id)), approvalId: staffApproval!.approvalId, approvedBy: staffApproval!.approvedBy };
       })() : undefined,
       timestamp: new Date().toISOString()
     };
@@ -605,7 +614,7 @@ export default function POS({ company,
     resetTill();
 
     // Reset Cart and parameters
-    setStaffPurchase(false); setStaffBuyerId('');
+    resetStaffDiscount();
     setCart([]);
     setTableOrRoom('Table 1');
     setChargeToRoom(false);
@@ -617,6 +626,8 @@ export default function POS({ company,
   const printedVatRate = lastOrderPrinted?.vatRate ?? effectiveVatRate(company);
   const printedInvoice = lastOrderPrinted && posInvoice(lastOrderPrinted, printedVatRate);
   const cartTotal = ticketTotal(cart, till.rate);
+  // What the ticket would cost at the menu's full prices, for showing the staff discount
+  const listTotal = cents(cart.reduce((s, c) => s + lineAmount(posItems.find(i => i.id === c.posItem.id)?.priceUSD ?? c.posItem.priceUSD, c.quantity, till.rate), 0));
   const entranceDue = ticketTotal(entranceTickets.map(t => ({ posItem: t.item, quantity: countOf(t.key) })), till.rate);
 
   const currencyPicker = (
@@ -1601,7 +1612,7 @@ export default function POS({ company,
                   {selectedDept === 'Butchery' && (
                     <div className="flex items-center gap-1.5 pt-1">
                       <input type="checkbox" id="staffPurchase" checked={staffPurchase}
-                        onChange={e => { setStaffPurchase(e.target.checked); if (!e.target.checked) setStaffBuyerId(''); setOrderError(''); }}
+                        onChange={e => { if (e.target.checked) setStaffPurchase(true); else resetStaffDiscount(); setOrderError(''); }}
                         className="rounded border-slate-300 text-orange-600" />
                       <label htmlFor="staffPurchase" className="text-xs text-slate-705 font-bold cursor-pointer">Staff purchase ({STAFF_DISCOUNT_PERCENT}% off)</label>
                     </div>
@@ -1624,11 +1635,31 @@ export default function POS({ company,
               {staffPurchase && selectedDept === 'Butchery' && (
                 <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-lg space-y-1 animate-fade-in">
                   <label htmlFor="staffBuyer" className="text-[11px] font-bold text-emerald-800">Staff member buying ({STAFF_DISCOUNT_PERCENT}% staff discount)</label>
-                  <select id="staffBuyer" value={staffBuyerId} onChange={e => { setStaffBuyerId(e.target.value); setOrderError(''); }} className="w-full text-[11px] p-1 rounded-lg border border-slate-205 bg-white">
+                  <select id="staffBuyer" value={staffBuyerId} onChange={e => { setStaffBuyerId(e.target.value); setStaffApproval(null); setApprovalError(''); setOrderError(''); }} className="w-full text-[11px] p-1 rounded-lg border border-slate-205 bg-white">
                     <option value="">-- Choose the staff member --</option>
                     {[...staff].sort((a, b) => a.staffName.localeCompare(b.staffName)).map(s => <option key={s.id} value={s.id}>{s.staffName}</option>)}
                   </select>
-                  <p className="text-[11px] text-emerald-800">Every Butchery item on this ticket is at half price. The sale is recorded against the staff member.</p>
+                  {staffDiscountOn ? (
+                    <p className="text-[11px] text-emerald-800 font-bold" role="status">Approved by {staffApproval!.approvedBy}. Every Butchery item on this ticket is at half price, and the sale is recorded against the staff member.</p>
+                  ) : staffBuyerId ? (
+                    <div className="space-y-1" role="group" aria-label="Manager approval">
+                      <p className="text-[11px] text-emerald-800">A manager (Admin or General Manager) must approve the discount: they type their own email and password here.</p>
+                      <input type="email" value={mgrEmail} onChange={e => setMgrEmail(e.target.value)} placeholder="Manager email" aria-label="Manager email" autoComplete="off" className="w-full text-[11px] p-1.5 rounded-lg border border-slate-205 bg-white" />
+                      <input type="password" value={mgrPassword} onChange={e => setMgrPassword(e.target.value)} placeholder="Manager password" aria-label="Manager password" autoComplete="new-password" className="w-full text-[11px] p-1.5 rounded-lg border border-slate-205 bg-white" />
+                      {approvalError && <p role="alert" className="text-[11px] text-rose-600">{approvalError}</p>}
+                      <button type="button" disabled={approving || !mgrEmail.trim() || !mgrPassword}
+                        onClick={async () => {
+                          setApproving(true); setApprovalError('');
+                          try {
+                            const r = await api<{ approvalId: string; approvedBy: string; staffId: string }>('POST', '/staff-discount/approve', { email: mgrEmail, password: mgrPassword, staffId: staffBuyerId });
+                            setStaffApproval({ approvalId: r.approvalId, approvedBy: r.approvedBy, staffId: r.staffId });
+                            setMgrEmail(''); setMgrPassword(''); setOrderError('');
+                          } catch (e) { setApprovalError(e instanceof ApiError && e.status === 0 ? 'Approving a staff discount needs a connection to the server.' : (e as Error).message); setMgrPassword(''); }
+                          finally { setApproving(false); }
+                        }}
+                        className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Ask manager to approve</button>
+                    </div>
+                  ) : <p className="text-[11px] text-emerald-800">Choose the staff member, then a manager approves the discount.</p>}
                 </div>
               )}
 
@@ -1690,8 +1721,14 @@ export default function POS({ company,
               <div className="pt-3 border-t border-slate-205 space-y-1 text-xs">
                 <div className="flex justify-between text-slate-500">
                   <span>Cart Subtotal</span>
-                  <span>{formatMoney(cartTotal, till.code)}</span>
+                  <span>{formatMoney(staffDiscountOn ? listTotal : cartTotal, till.code)}</span>
                 </div>
+                {staffDiscountOn && (
+                  <div className="flex justify-between text-emerald-700 font-bold">
+                    <span>Staff discount ({STAFF_DISCOUNT_PERCENT}%, approved by {staffApproval!.approvedBy})</span>
+                    <span>-{formatMoney(cents(listTotal - cartTotal), till.code)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-slate-500">
                   <span>Resort Levies (0.00%)</span>
                   <span>{formatMoney(0, till.code)}</span>

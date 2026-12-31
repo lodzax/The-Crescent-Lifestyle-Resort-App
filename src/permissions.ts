@@ -67,5 +67,8 @@ export const canDeleteSupplier = (role: OperationalRole): boolean => role === 'A
 // Finance can see what was issued; the people who run the store and the kitchen issue and close it
 export const canIssueStock = (role: OperationalRole): boolean => role !== 'Finance' && canAccess(role, 'issuing');
 
+// A staff discount at a till is approved by a manager
+export const canApproveDiscount = (role: string): boolean => role === 'Admin' || role === 'General Manager';
+
 // Changing what an item is sold for
 export const canEditInventory = (role: OperationalRole): boolean => role !== 'Receptionist' && role !== 'Butler/Events' && role !== 'Cashier';

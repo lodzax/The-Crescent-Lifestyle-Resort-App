@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { atStaffPrice, discountSaved, staffDiscountProblem, staffPrice } from './staffDiscount';
 import { POSItem } from './types';
+import { canApproveDiscount } from './permissions';
+import { ALL_ROLES } from './permissions';
 import { cents, lineAmount } from './saleMoney';
 
 const steak = (patch: Partial<POSItem> = {}): POSItem => ({ id: 'M1', name: 'T-Bone (Per kg)', category: 'Butchery Meat', priceUSD: 45, department: 'Butchery', available: true, ...patch });
@@ -32,3 +34,5 @@ test('the server accepts only a true staff price for a known staff member', () =
   assert.match(staffDiscountProblem(sale(22.5, 1, 'M1', { percent: 50, staffId: 'S9' }), menu, known)!, /staff member/);
   assert.match(staffDiscountProblem(sale(2, 1, 'C1'), menu, known)!, /not a Butchery item/, 'cafe drinks are not discounted');
 });
+
+test('only an Admin or General Manager approves a staff discount', () => assert.deepEqual(ALL_ROLES.filter(canApproveDiscount).sort(), ['Admin', 'General Manager']));

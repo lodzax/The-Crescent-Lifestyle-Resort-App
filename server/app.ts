@@ -3,7 +3,7 @@ import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordColumns, write } from './db';
-import { ALL_ROLES, canAccess, canDeleteAccountRecords, canDeleteExpense, canDeleteInventory, canDeleteSupplier, canManageSuppliers, canIssueStock, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
+import { ALL_ROLES, canApproveDiscount, canAccess, canDeleteAccountRecords, canDeleteExpense, canDeleteInventory, canDeleteSupplier, canManageSuppliers, canIssueStock, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
 import { expenseChanges, expenseProblem } from '../src/expenses';
@@ -392,8 +392,10 @@ async function checkDrinksPricing(c: PoolConnection, order: POSOrder, offline: b
   }
 }
 
-// A Butchery staff purchase: priced at the staff rate from the menu the server holds, for a staff member who exists.
-// The staff name and the amount saved are set here so a till cannot invent them.
+// A Butchery staff purchase needs a manager's approval (given at the till, single use, for that staff member), and is then
+// priced at the staff rate from the menu the server holds. The staff name, approver and amount saved are set here so a till
+// cannot invent them.
+const APPROVAL_LIFE_MS = 30 * 60_000;
 async function checkStaffDiscount(c: PoolConnection, order: POSOrder): Promise<POSOrder> {
   if (!order.staffDiscount) return order;
   if (order.department !== 'Butchery') throw new HttpError(409, 'The staff discount applies to the Butchery terminal only.');
@@ -402,7 +404,15 @@ async function checkStaffDiscount(c: PoolConnection, order: POSOrder): Promise<P
   const staff = typeof order.staffDiscount.staffId === 'string' ? await readRecord<any>(c, 'staff', order.staffDiscount.staffId) : null;
   const problem = staffDiscountProblem(order, id => menu.get(id), () => !!staff);
   if (problem) throw new HttpError(409, problem);
-  return { ...order, staffDiscount: { percent: order.staffDiscount.percent, staffId: staff.id, staffName: staff.staffName, savedUSD: discountSaved(order, id => menu.get(id)) } };
+  const [rows] = await c.query<RowDataPacket[]>('SELECT * FROM discount_approvals WHERE id = ? FOR UPDATE', [String(order.staffDiscount.approvalId || '')]);
+  const approval = rows[0];
+  if (!approval) throw new HttpError(409, "The staff discount needs a manager's approval.");
+  if (approval.used) throw new HttpError(409, 'That approval has already been used. Ask a manager to approve the discount again.');
+  if (approval.staff_id !== staff.id) throw new HttpError(409, 'That approval was given for a different staff member.');
+  if (Date.now() - Number(approval.created_at) > APPROVAL_LIFE_MS) throw new HttpError(409, "The manager's approval has expired. Ask for it again.");
+  await c.query('UPDATE discount_approvals SET used = 1 WHERE id = ?', [approval.id]);
+  const items = order.items.map(i => ({ ...i, listPriceUSD: menu.get(i.posItem.id)?.priceUSD }));
+  return { ...order, items, staffDiscount: { percent: order.staffDiscount.percent, staffId: staff.id, staffName: staff.staffName, savedUSD: discountSaved(order, id => menu.get(id)), approvalId: approval.id, approvedBy: approval.manager_name } };
 }
 
 async function checkSaleSession(c: PoolConnection, order: POSOrder) {
@@ -591,6 +601,7 @@ async function applyOfflineOp(c: PoolConnection, user: SessionUser & { status?: 
   if (op.collection === 'orders' && op.type === 'insert') {
     const doc = op.data;
     if (doc?.customerAccountId) throw new HttpError(403, 'Charging a customer account needs a connection to the server.');
+    if (doc?.staffDiscount) throw new HttpError(403, "A staff discount needs a manager's approval, which needs a connection to the server.");
     if (!doc || doc.id !== op.id || typeof doc.orderNumber !== 'string' || !Array.isArray(doc.items) || !Number.isFinite(doc.totalPriceUSD) || typeof doc.department !== 'string') {
       throw new HttpError(400, 'This sale is not complete.');
     }
@@ -601,12 +612,10 @@ async function applyOfflineOp(c: PoolConnection, user: SessionUser & { status?: 
     else if (session.terminal !== doc.terminal) found.push('Its terminal does not match its session.');
     // A sale already made cannot be refused, so a Drinks price that breaks the weekend rule is flagged for a manager
     try { await checkDrinksPricing(c, doc, true); } catch (e) { if (e instanceof HttpError) found.push(e.message); else throw e; }
-    let checked: POSOrder = doc;
-    try { checked = await checkStaffDiscount(c, doc); } catch (e) { if (e instanceof HttpError) found.push(e.message); else throw e; }
     if (user.status && user.status !== 'Active') found.push(`${user.name}'s account was suspended when the sale arrived.`);
     else if (!canAccess(user.role, 'pos') || !canUseTerminal(user, doc.terminal)) found.push(`${user.name} is not assigned to the ${doc.terminal} terminal.`);
-    let next: POSOrder = checked;
-    try { next = withArrival(checked); } catch (e) {
+    let next: POSOrder = doc;
+    try { next = withArrival(doc); } catch (e) {
       found.push(`Arrival details were not valid and were dropped (${(e as Error).message})`);
       next = { ...doc, arrival: undefined, vehicleReg: undefined };
     }
@@ -886,6 +895,38 @@ export function createApp(pool: Pool, staticDir: string) {
       await audit(c, u as any, 'User Login', `${u.name} signed in`);
     });
     return { token };
+  }));
+
+  // A manager approves a staff discount at the till by typing their own email and password. The approval is for one staff
+  // member, single use and short lived; a cashier cannot approve their own request.
+  app.post('/api/staff-discount/approve', auth, route(async req => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const staffId = String(req.body?.staffId || '');
+    const key = `${req.ip}|${email}`;
+    const f = failures.get(key) || { count: 0, until: 0 };
+    if (f.until > Date.now()) throw new HttpError(429, `Too many failed attempts. Try again in ${Math.ceil((f.until - Date.now()) / 1000)}s.`);
+    const [rows] = await pool.query<RowDataPacket[]>('SELECT * FROM users WHERE email = ?', [email]);
+    const u = rows[0];
+    const hash = hashPassword(password, u?.password_salt || 'x');
+    if (!u || !crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(u.password_hash))) {
+      f.count += 1;
+      if (f.count >= MAX_ATTEMPTS) { f.count = 0; f.until = Date.now() + LOCK_MS; }
+      failures.set(key, f);
+      throw new HttpError(400, f.until > Date.now() ? `Too many failed attempts. Try again in ${LOCK_MS / 1000}s.` : "That is not a manager's email and password.");
+    }
+    failures.delete(key);
+    if (u.status !== 'Active' || !canApproveDiscount(u.role)) throw new HttpError(403, 'Only an active Admin or General Manager can approve a staff discount.');
+    if (u.id === (req as Req).user!.id) throw new HttpError(403, 'A manager cannot approve their own sale. Ask another manager.');
+    const [staffRows] = await pool.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'staff' AND id = ?", [staffId]);
+    const staff = staffRows[0] ? JSON.parse(staffRows[0].data) : null;
+    if (!staff) throw new HttpError(400, 'Choose the staff member who is buying.');
+    const id = newId('DA');
+    await write(pool, async c => {
+      await c.query('INSERT INTO discount_approvals (id, manager_id, manager_name, requested_by, staff_id, created_at) VALUES (?, ?, ?, ?, ?, ?)', [id, u.id, u.name, (req as Req).user!.id, staff.id, Date.now()]);
+      await audit(c, u as any, 'Staff Discount Approved', `${u.name} approved a 50% staff discount for ${staff.staffName} at ${(req as Req).user!.name}'s till`, 'Butchery');
+    });
+    return { approvalId: id, approvedBy: u.name, staffId: staff.id, staffName: staff.staffName, expiresInMinutes: APPROVAL_LIFE_MS / 60_000 };
   }));
 
   app.post('/api/forgot', route(async req => {

@@ -54,15 +54,26 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
         {detail('Vehicle reg', order.vehicleReg)}
         <div className="rule" />
 
-        {order.items.map((item, i) => (
-          <div key={i} className="item">
-            <p className="bold">{item.posItem.name}</p>
-            {row(`${qtyText(item)} x ${money(lineAmount(item.posItem.priceUSD, 1, sale.rate))}`, money(lineAmount(item.posItem.priceUSD, item.quantity, sale.rate)))}
-          </div>
-        ))}
+        {order.items.map((item, i) => {
+          // A staff purchase lists each line at the menu price; the discount comes off below
+          const shown = order.staffDiscount && item.listPriceUSD !== undefined ? item.listPriceUSD : item.posItem.priceUSD;
+          return (
+            <div key={i} className="item">
+              <p className="bold">{item.posItem.name}</p>
+              {row(`${qtyText(item)} x ${money(lineAmount(shown, 1, sale.rate))}`, money(lineAmount(shown, item.quantity, sale.rate)))}
+            </div>
+          );
+        })}
         <div className="rule" />
+        {order.staffDiscount && order.items.every(i => i.listPriceUSD !== undefined) && (() => {
+          const gross = cents(order.items.reduce((s, i) => s + lineAmount(i.listPriceUSD!, i.quantity, sale.rate), 0));
+          return (<>
+            {row('Subtotal', money(gross))}
+            {row(`Staff discount ${order.staffDiscount.percent}%`, `-${money(cents(gross - total))}`, 'bold')}
+            <p className="small">Staff purchase for {order.staffDiscount.staffName}, approved by {order.staffDiscount.approvedBy}.</p>
+          </>);
+        })()}
 
-        {order.staffDiscount && <p className="small">Staff purchase: {order.staffDiscount.percent}% staff discount for {order.staffDiscount.staffName}. You saved {formatMoney(cents(order.staffDiscount.savedUSD * sale.rate), sale.currency)}.</p>}
         {vatRate > 0 && row('Excluding VAT', money(total - vat))}
         {vatRate > 0 && row(`VAT ${vatRate}%`, money(vat))}
         {row(`TOTAL ${sale.currency}`, money(total), 'total')}

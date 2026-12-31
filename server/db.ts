@@ -66,6 +66,16 @@ const SCHEMA = [
      applied_at BIGINT NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS meta (k VARCHAR(32) PRIMARY KEY, v BIGINT NOT NULL)`,
+  // A manager's approval of a staff discount at a till: single use, for one staff member, and short lived
+  `CREATE TABLE IF NOT EXISTS discount_approvals (
+     id VARCHAR(64) PRIMARY KEY,
+     manager_id VARCHAR(64) NOT NULL,
+     manager_name VARCHAR(120) NOT NULL,
+     requested_by VARCHAR(64) NOT NULL,
+     staff_id VARCHAR(64) NOT NULL,
+     created_at BIGINT NOT NULL,
+     used TINYINT NOT NULL DEFAULT 0
+   ) CHARACTER SET utf8mb4`,
   // Client computers that may send sales made while the server could not be reached
   `CREATE TABLE IF NOT EXISTS devices (
      id VARCHAR(64) PRIMARY KEY,

@@ -184,6 +184,7 @@ function checkOfflineOps(userId: string, ops: Op[], snap: Snapshot): { status: n
       const o = op.data as POSOrder;
       if (!profile || !canAccess(profile.role as any, 'pos')) return { status: 403, body: { error: 'Your role cannot use the Point of Sale.' } };
       if (o.customerAccountId) return refusal('Charging a customer account');
+      if (o.staffDiscount) return refusal('A staff discount, which needs a manager\'s approval');
       if (o.guestBookingId || (o.paymentMethod && ['Room Charge', 'Charge to Room'].includes(o.paymentMethod))) return refusal('Charging a meal to a guest\'s room');
       const session = (snap.collections.posSessions || []).find(s => s.id === o.sessionId) as PosSession | undefined;
       if (!session || session.status !== 'Open' || session.terminal !== o.terminal) {

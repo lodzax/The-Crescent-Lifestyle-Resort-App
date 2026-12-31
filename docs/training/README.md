@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.8.7.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.8.8.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -239,7 +239,14 @@ In this example two coffees and a croissant come to $32.50; the guest pays $40 c
 
 ![A cash sale ready to send](images/pos-cart-cash.png)
 
-**Staff purchase at the Butchery.** Staff buy Butchery items at half price. On the **Butchery** terminal tick **Staff purchase (50% off)**, then choose the **Staff member buying**. Every item on the ticket drops to half price, and the receipt says *Staff purchase: 50% staff discount for* that person and what they saved. The sale is recorded against the staff member and written to the audit log. The discount applies to Butchery items only, and untick the box (or clear the ticket) to go back to full price.
+**Staff purchase at the Butchery.** Staff buy Butchery items at half price, with a manager's approval.
+
+1. On the **Butchery** terminal tick **Staff purchase (50% off)** and choose the **Staff member buying**.
+2. The ticket stays at full price until a manager approves. The manager (an **Admin** or **General Manager**, not the person ringing the sale) types their own email and password in the approval box and the cashier presses **Ask manager to approve**. A cashier never needs to know a manager's password.
+3. Once approved, every Butchery item drops to half price. The ticket shows the **Cart Subtotal** at full price, the **Staff discount (50%, approved by …)** line, and the **Gross Order Ticket** at half.
+4. The **receipt** lists the items at their menu price, then the **Subtotal**, the **Staff discount 50%** and the **Total**, and says who the purchase was for and who approved it.
+
+An approval is for one staff member, can be used once and lapses after 30 minutes. It needs a connection to the server, so a till working offline cannot give the discount. The approval and the sale are both written to the audit log. Untick the box (or clear the ticket) to go back to full price.
 
 ### 2.3 Receipt and tax invoice
 
