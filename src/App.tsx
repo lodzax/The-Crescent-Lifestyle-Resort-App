@@ -33,7 +33,7 @@ import { motion, AnimatePresence } from 'motion/react';
 // Import Types
 import { 
   GuestBooking, 
-  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, StockIssue, Supplier, 
+  InventoryItem, CurrencyType, GoodsReceipt, Quotation, PosSession, Expense, StockIssue, Supplier, CustomerAccount, AccountPayment, 
   POSItem, 
   POSOrder, 
   StaffSchedule, 
@@ -73,6 +73,7 @@ import { CompanySettings, DEFAULT_COMPANY } from './company';
 import GoodsReceiving from './components/GoodsReceiving';
 import Quotations from './components/Quotations';
 import Expenses from './components/Expenses';
+import CustomerAccounts from './components/CustomerAccounts';
 import StockIssuing from './components/StockIssuing';
 import Suppliers from './components/Suppliers';
 import { PriceChange, newSellingPrice } from './stockIssues';
@@ -90,13 +91,13 @@ import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutService
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', expenses: 'Expenses', issuing: 'Stock Issuing', suppliers: 'Suppliers', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', accounts: 'Customer Accounts', expenses: 'Expenses', issuing: 'Stock Issuing', suppliers: 'Suppliers', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
 const COLLECTION_FOR: Record<string, Collection> = {
   crescent_bookings: 'bookings', crescent_inventory: 'inventory', crescent_pos_items: 'posItems', crescent_orders: 'orders',
-  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations', crescent_expenses: 'expenses', crescent_stock_issues: 'stockIssues', crescent_suppliers: 'suppliers',
+  crescent_staff: 'staff', crescent_invoices: 'invoices', crescent_notifications: 'notifications', crescent_settings: 'settings', crescent_quotations: 'quotations', crescent_expenses: 'expenses', crescent_customer_accounts: 'customerAccounts', crescent_account_payments: 'accountPayments', crescent_stock_issues: 'stockIssues', crescent_suppliers: 'suppliers',
 };
 const POLL_MS = 3000;
 const TIMEOUT_NOTICE = 'You were signed out because of inactivity. Please sign in again.';
@@ -128,6 +129,8 @@ export default function App() {
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [customerAccounts, setCustomerAccounts] = useState<CustomerAccount[]>([]);
+  const [accountPayments, setAccountPayments] = useState<AccountPayment[]>([]);
   const [stockIssues, setStockIssues] = useState<StockIssue[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [posSessions, setPosSessions] = useState<PosSession[]>([]);
@@ -175,6 +178,8 @@ export default function App() {
     setStockIssues(c.stockIssues || []);
     setSuppliers(c.suppliers || []);
     setExpenses(c.expenses || []); // a copy saved by an older version of the app has none
+    setCustomerAccounts(c.customerAccounts || []);
+    setAccountPayments(c.accountPayments || []);
     setPosSessions(c.posSessions);
     setUsers(s.users);
     setResetRequests(s.resetRequests);
@@ -406,6 +411,25 @@ export default function App() {
     const updated = isNew ? [expense, ...expenses] : expenses.map(e => e.id === expense.id ? expense : e);
     setExpenses(updated);
     persistState('crescent_expenses', updated);
+  };
+  // The server numbers accounts and receipts, keeps account names unique and writes the audit entries
+  const handleSaveAccount = (account: CustomerAccount, isNew: boolean) => {
+    const updated = isNew ? [account, ...customerAccounts] : customerAccounts.map(a => a.id === account.id ? account : a);
+    setCustomerAccounts(updated);
+    persistState('crescent_customer_accounts', updated);
+  };
+  const handleDeleteAccount = (account: CustomerAccount) => {
+    setCustomerAccounts(prev => prev.filter(a => a.id !== account.id));
+    syncRef.current?.remove('customerAccounts', account.id);
+  };
+  const handleAddAccountPayment = (payment: AccountPayment) => {
+    const updated = [payment, ...accountPayments];
+    setAccountPayments(updated);
+    persistState('crescent_account_payments', updated);
+  };
+  const handleDeleteAccountPayment = (payment: AccountPayment) => {
+    setAccountPayments(prev => prev.filter(p => p.id !== payment.id));
+    syncRef.current?.remove('accountPayments', payment.id);
   };
   // The server records who registered a supplier, keeps names unique, and carries a rename over to the stock items
   const handleSaveSupplier = (supplier: Supplier, isNew: boolean) => {
@@ -1186,6 +1210,7 @@ export default function App() {
                     inventory={inventory}
                     orders={orders}
                     bookings={bookings}
+                    customerAccounts={customerAccounts}
                     staff={staff}
                     role={currentRole}
                     isOffline={isOffline}
@@ -1271,6 +1296,10 @@ export default function App() {
                   <Suppliers suppliers={suppliers} inventory={inventory} receipts={goodsReceipts} role={currentRole} onSave={handleSaveSupplier} onDelete={handleDeleteSupplier} />
                 )}
 
+                {activeTab === 'accounts' && (
+                  <CustomerAccounts accounts={customerAccounts} orders={orders} payments={accountPayments} role={currentRole} company={company} onSaveAccount={handleSaveAccount} onDeleteAccount={handleDeleteAccount} onAddPayment={handleAddAccountPayment} onDeletePayment={handleDeleteAccountPayment} />
+                )}
+
                 {activeTab === 'expenses' && (
                   <Expenses expenses={expenses} role={currentRole} company={company} onSave={handleSaveExpense} onDelete={handleDeleteExpense} />
                 )}
@@ -1302,12 +1331,12 @@ export default function App() {
                 )}
 
                 {activeTab === 'reports' && (
-                  <Reports data={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, sessions: posSessions, quotations, staff, stockIssues }} company={company} />
+                  <Reports data={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, accountPayments, sessions: posSessions, quotations, staff, stockIssues }} company={company} />
                 )}
 
                 {activeTab === 'analytics' && (
                   <Analytics 
-                    reportData={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, sessions: posSessions, quotations, staff, stockIssues }}
+                    reportData={{ orders, bookings, invoices, inventory, goodsReceived: goodsReceipts, accountPayments, sessions: posSessions, quotations, staff, stockIssues }}
                     company={company}
                     revenueTrend={revenueTrend}
                     invoices={invoices}

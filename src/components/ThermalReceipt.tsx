@@ -40,7 +40,7 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
           {companyLines(company).flatMap(line => line.split(' | ')).map((line, i) => <p key={i} className="small">{line}</p>)}
         </div>
         <div className="rule" />
-        <p className="center title">{order.guestBookingId ? 'ROOM CHARGE - NOT YET PAID' : 'SALES RECEIPT'}</p>
+        <p className="center title">{order.guestBookingId ? 'ROOM CHARGE - NOT YET PAID' : order.customerAccountId ? 'CUSTOMER ACCOUNT - NOT YET PAID' : 'SALES RECEIPT'}</p>
         <div className="rule" />
 
         {detail('Receipt no', order.orderNumber)}
@@ -49,6 +49,7 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
         {order.tableOrRoom !== terminal && detail('Table / room', order.tableOrRoom)}
         {detail('Served by', servedBy)}
         {detail('Customer', order.customerName)}
+        {order.customerAccountId && detail('Account', order.customerAccountName)}
         {detail('Arrival', order.arrival)}
         {detail('Vehicle reg', order.vehicleReg)}
         <div className="rule" />
@@ -67,6 +68,10 @@ const ThermalReceipt = React.forwardRef<HTMLDivElement, Props>(({ company, order
         {order.amountTendered !== undefined && (<>
           {row('Amount tendered', money(order.amountTendered))}
           {row('CHANGE', money(order.changeDue || 0), 'bold')}
+        </>)}
+        {order.customerAccountId && (<>
+          <p className="small">Charged to the customer's account, to be settled later.</p>
+          <p className="small">Signature: ______________________</p>
         </>)}
         {sale.currency !== 'USD' && (
           <p className="small">Equivalent USD {order.totalPriceUSD.toFixed(2)} at {sale.rate} {sale.currency} per USD</p>

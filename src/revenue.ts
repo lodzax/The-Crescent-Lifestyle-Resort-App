@@ -1,4 +1,4 @@
-import { BillingInvoice, GoodsReceipt, GuestBooking, POSOrder } from './types';
+import { AccountPayment, BillingInvoice, GoodsReceipt, GuestBooking, POSOrder } from './types';
 import { cents } from './saleMoney';
 import { billedBeforeTracking } from './folio';
 import { isStayPayment, localDay } from './sales';
@@ -65,20 +65,20 @@ export function revenueEntries(orders: POSOrder[], bookings: GuestBooking[], inv
 export interface CashEntry {
   date: string;
   direction: 'in' | 'out';
-  category: 'Till sales' | 'Folio payments' | 'Invoice settlements' | 'Till refunds' | 'Stock received';
+  category: 'Till sales' | 'Folio payments' | 'Invoice settlements' | 'Account payments' | 'Till refunds' | 'Stock received';
   method: string;
   amount: number;
 }
 
 // Pass the sales as recorded (not netted): a refund is money going out on the day it is given back.
-export function cashEntries(orders: POSOrder[], bookings: GuestBooking[], invoices: BillingInvoice[], receipts: GoodsReceipt[]): CashEntry[] {
+export function cashEntries(orders: POSOrder[], bookings: GuestBooking[], invoices: BillingInvoice[], receipts: GoodsReceipt[], accountPayments: AccountPayment[] = []): CashEntry[] {
   const out: CashEntry[] = [];
   const add = (date: string, direction: CashEntry['direction'], category: CashEntry['category'], method: string, amount: number) => {
     if (cents(amount) > 0) out.push({ date, direction, category, method, amount: cents(amount) });
   };
 
   for (const o of orders) {
-    if (o.guestBookingId) continue; // charged to a room: the money arrives when the folio is settled
+    if (o.guestBookingId || o.customerAccountId) continue; // charged to a room or a customer account: the money arrives when it is settled
     const method = o.paymentMethod || 'Not recorded';
     add(localDay(o.timestamp), 'in', 'Till sales', method, o.totalPriceUSD);
     let returned = 0;
@@ -101,6 +101,8 @@ export function cashEntries(orders: POSOrder[], bookings: GuestBooking[], invoic
     const amount = inv.collectedUSD ?? inv.totalUSD - (bookings.find(b => b.id === inv.guestBookingId)?.payoutAmount || 0);
     add(localDay(inv.paidAt || inv.timestamp), 'in', 'Invoice settlements', inv.paymentMethod, amount);
   }
+
+  for (const p of accountPayments) add(p.date, 'in', 'Account payments', p.method, p.amountUSD);
 
   for (const g of receipts) add(g.receivedDate, 'out', 'Stock received', 'Not recorded', g.totalCostUSD);
   return out;

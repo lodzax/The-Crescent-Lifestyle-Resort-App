@@ -1,4 +1,4 @@
-import { BillingInvoice, GoodsReceipt, GuestBooking, InventoryItem, POSOrder, PosSession, Quotation, StaffSchedule, StockIssue } from './types';
+import { AccountPayment, BillingInvoice, GoodsReceipt, GuestBooking, InventoryItem, POSOrder, PosSession, Quotation, StaffSchedule, StockIssue } from './types';
 import { ISSUE_DESTINATIONS, issueFigures, usedQuantity } from './stockIssues';
 import { Block, Cell, Column, Report, Series, money } from './reportPdf';
 import { cashEntries, daysBetween, revenueEntries, SERVICES } from './revenue';
@@ -14,6 +14,7 @@ export interface ReportData {
   invoices: BillingInvoice[];
   inventory: InventoryItem[];
   goodsReceived: GoodsReceipt[];
+  accountPayments?: AccountPayment[]; // money received on customer accounts
   sessions: PosSession[];
   quotations: Quotation[];
   staff: StaffSchedule[];
@@ -155,7 +156,7 @@ export function dailyRevenueReport(data: ReportData, p: Period): Report {
 
 export function consolidatedReport(data: ReportData, p: Period): Report {
   const revenue = revenueInPeriod(data, p);
-  const cash = cashEntries(data.orders, data.bookings, data.invoices, data.goodsReceived).filter(e => inside(e.date, p));
+  const cash = cashEntries(data.orders, data.bookings, data.invoices, data.goodsReceived, data.accountPayments || []).filter(e => inside(e.date, p));
   const inflows = cash.filter(e => e.direction === 'in');
   const outflows = cash.filter(e => e.direction === 'out');
   const totalRevenue = sum(revenue, e => e.amount);
@@ -212,7 +213,7 @@ export function consolidatedReport(data: ReportData, p: Period): Report {
       }),
       total: ['Total', sum(revenue.filter(e => e.source === 'POS'), e => e.amount), sum(revenue.filter(e => e.source !== 'POS'), e => e.amount), totalRevenue, totalRevenue ? 100 : 0] },
     ...serviceTables,
-    { type: 'note', text: 'Revenue is money earned; cash flow is money received and paid out, so the two differ. Cash received is till sales, folio payments and settled invoices. Room charges count when the folio is paid. Cash paid out is till refunds and the cost of stock received, taken on the delivery date. Wages and other expenses are not recorded in this system and are not included. Folio payments taken before version 1.5.0 carry no date and are not shown.' },
+    { type: 'note', text: 'Revenue is money earned; cash flow is money received and paid out, so the two differ. Cash received is till sales, folio payments, settled invoices and payments on customer accounts. Room charges count when the folio is paid, and sales charged to a customer account when the customer pays. Cash paid out is till refunds and the cost of stock received, taken on the delivery date. Wages and other expenses are not recorded in this system and are not included. Folio payments taken before version 1.5.0 carry no date and are not shown.' },
   ]);
 }
 
@@ -276,7 +277,7 @@ function posFigures(orders: POSOrder[]) {
   };
 }
 
-const paymentOf = (o: POSOrder) => o.guestBookingId ? 'Room charge' : o.paymentMethod || 'Not recorded';
+const paymentOf = (o: POSOrder) => o.guestBookingId ? 'Room charge' : o.customerAccountId ? 'Customer account' : o.paymentMethod || 'Not recorded';
 
 const paymentsTable = (title: string, orders: POSOrder[], sheet?: string): Block => {
   const live = orders.filter(o => !o.voided);

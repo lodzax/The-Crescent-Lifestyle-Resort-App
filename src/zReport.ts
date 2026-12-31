@@ -7,8 +7,8 @@ import { vatIncluded } from './vat';
 
 export type CashAmounts = Record<string, number>; // per till currency
 
-const methodOf = (o: POSOrder) => o.guestBookingId ? 'Room account' : o.paymentMethod || (o.totalPriceUSD > 0 ? 'Not recorded' : 'No charge');
-const isCash = (o: POSOrder) => !o.guestBookingId && o.paymentMethod === 'Cash';
+const methodOf = (o: POSOrder) => o.guestBookingId ? 'Room account' : o.customerAccountId ? 'Customer account' : o.paymentMethod || (o.totalPriceUSD > 0 ? 'Not recorded' : 'No charge');
+const isCash = (o: POSOrder) => !o.guestBookingId && !o.customerAccountId && o.paymentMethod === 'Cash';
 
 export function buildZReport(
   session: PosSession,

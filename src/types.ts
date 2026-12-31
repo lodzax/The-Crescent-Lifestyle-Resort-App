@@ -141,6 +141,48 @@ export interface Expense {
   updatedAt?: string;
 }
 
+export type AccountStatus = 'Active' | 'On hold' | 'Closed';
+export type AccountKind = 'Individual' | 'Company';
+
+// A customer who runs a tab: meals and drinks are charged to the account at a till and settled later, usually at month end.
+// The balance is never stored; it is worked out from the charges (POS sales) and the payments received.
+export interface CustomerAccount {
+  id: string;
+  accountNumber: string; // assigned by the server
+  name: string; // person or company, unique
+  kind: AccountKind;
+  contactPerson: string;
+  phone: string;
+  email: string;
+  address: string;
+  taxNumber: string;
+  creditLimitUSD: number; // 0 means no limit
+  paymentTerms: string; // for example "Month end" or "30 days"
+  status: AccountStatus; // only Active accounts can be charged
+  notes: string;
+  createdBy: string; // set by the server
+  timestamp: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+// Money received from a customer against their account
+export interface AccountPayment {
+  id: string;
+  receiptNumber: string; // assigned by the server
+  accountId: string;
+  date: string; // yyyy-mm-dd
+  amount: number; // in `currency`
+  currency: CurrencyType;
+  exchangeRate: number; // units of `currency` per USD when received
+  amountUSD: number; // what it takes off the balance
+  method: string;
+  reference: string;
+  notes: string;
+  receivedBy: string; // set by the server
+  timestamp: string;
+}
+
 export interface POSItem {
   id: string;
   name: string;
@@ -205,6 +247,8 @@ export interface POSOrder {
   tableOrRoom?: string;
   totalPriceUSD: number;
   guestBookingId?: string; // If charged to room
+  customerAccountId?: string; // charged to a customer account, settled later
+  customerAccountName?: string; // the account's name when it was charged, set by the server
   waiterId: string;
   timestamp: string;
 }

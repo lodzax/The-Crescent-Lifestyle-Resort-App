@@ -85,7 +85,7 @@ export function netOrders(orders: POSOrder[]): POSOrder[] {
   });
 }
 
-export type TransactionType = 'Sale' | 'Room charge' | 'Void' | 'Return';
+export type TransactionType = 'Sale' | 'Room charge' | 'Account charge' | 'Void' | 'Return';
 
 export interface Transaction {
   id: string;
@@ -106,7 +106,7 @@ export function transactionsOf(orders: POSOrder[]): Transaction[] {
     const { currency, gross } = saleAmounts(order);
     const base = { order, terminal: terminalOf(order), currency };
     const list: Transaction[] = [{
-      ...base, id: order.id, type: order.guestBookingId ? 'Room charge' : 'Sale', timestamp: order.timestamp,
+      ...base, id: order.id, type: order.guestBookingId ? 'Room charge' : order.customerAccountId ? 'Account charge' : 'Sale', timestamp: order.timestamp,
       by: order.soldBy || '', amount: gross, amountUSD: order.totalPriceUSD, reason: '',
     }];
     for (const r of order.returns || []) {

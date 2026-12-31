@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { api, ApiError } from '../api';
 import { 
   ShoppingBag, 
   Trash2, 
@@ -30,7 +31,7 @@ import {
   Footprints
 } from 'lucide-react';
 import ViewToggle, { useViewMode } from './ViewToggle';
-import { POSItem, POSOrder, CurrencyType, GuestBooking, OperationalRole, StaffSchedule, InventoryItem, Arrival } from '../types';
+import { POSItem, POSOrder, CurrencyType, GuestBooking, CustomerAccount, OperationalRole, StaffSchedule, InventoryItem, Arrival } from '../types';
 import { uid } from '../utils';
 import CompanyDetails from './CompanyDetails';
 import { LOGO_BW } from '../logo';
@@ -55,6 +56,7 @@ interface POSProps {
   inventory: InventoryItem[];
   orders: POSOrder[];
   bookings: GuestBooking[];
+  customerAccounts?: CustomerAccount[]; // accounts a ticket can be charged to
   staff: StaffSchedule[];
   role: OperationalRole;
   isOffline: boolean;
@@ -110,6 +112,7 @@ export default function POS({ company,
   inventory,
   orders, 
   bookings, 
+  customerAccounts = [],
   staff,
   role, 
   isOffline,
@@ -345,6 +348,10 @@ export default function POS({ company,
   const [tableOrRoom, setTableOrRoom] = useState('Table 1');
   const [chargeToRoom, setChargeToRoom] = useState(false);
   const [selectedBookingId, setSelectedBookingId] = useState('');
+  const [chargeToAccount, setChargeToAccount] = useState(false);
+  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const onCredit = chargeToRoom || chargeToAccount; // not paid at the till
+  const chargeable = customerAccounts.filter(a => a.status === 'Active');
   const [selectedWaiter, setSelectedWaiter] = useState('S005'); // Dev default
 
   // Receipt and invoice modals
@@ -448,10 +455,21 @@ export default function POS({ company,
   const cartSubtotalUSD = cart.reduce((sum, item) => sum + (item.posItem.priceUSD * item.quantity), 0);
 
   // Submit Order
-  const handleCheckout = () => {
-    if (cart.length === 0) return;
+  const checkingAccount = useRef(false);
+  const handleCheckout = async () => {
+    if (cart.length === 0 || checkingAccount.current) return;
     const due = ticketTotal(cart, till.rate);
-    if (!chargeToRoom && paymentMethod === 'Cash' && isShort(due)) { setOrderError('The amount tendered is less than the total.'); return; }
+    if (chargeToAccount && !selectedAccountId) { setOrderError('Choose the customer account to charge.'); return; }
+    if (chargeToAccount && cart.some(c => c.posItem.id.startsWith('ACC-'))) { setOrderError('A stay payment cannot be charged to a customer account.'); return; }
+    if (!onCredit && paymentMethod === 'Cash' && isShort(due)) { setOrderError('The amount tendered is less than the total.'); return; }
+
+    // The server holds the balance and the credit limit, so it is asked before the receipt prints
+    if (chargeToAccount) {
+      checkingAccount.current = true;
+      try { await api('POST', `/accounts/${selectedAccountId}/check`, { amountUSD: cartSubtotalUSD }); }
+      catch (e) { setOrderError(e instanceof ApiError && e.status === 0 ? 'Charging a customer account needs a connection to the server.' : (e as Error).message); return; }
+      finally { checkingAccount.current = false; }
+    }
 
     const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
     const tableIdentifier = chargeToRoom && selectedBookingId 
@@ -475,7 +493,7 @@ export default function POS({ company,
         const bookMatch = bookings.find(b => b.id === bookingId);
         const amountPaid = itm.posItem.priceUSD * itm.quantity;
         if (bookMatch && onPayBookingAccommodation) {
-          onPayBookingAccommodation(bookingId, amountPaid, chargeToRoom ? 'Card' : paymentMethod, till.code);
+          onPayBookingAccommodation(bookingId, amountPaid, onCredit ? 'Card' : paymentMethod, till.code);
           accumPaidList.push({
             bookingId,
             guestName: bookMatch.guestName,
@@ -494,12 +512,14 @@ export default function POS({ company,
       status: ['Butchery', 'Pool', 'Mini Island'].includes(selectedDept) ? 'Completed' : 'Pending', // Meat cuts, pool and island services complete immediately; dining goes to chef cooking
       tableOrRoom: tableIdentifier,
       customerName: customerName.trim()
-        || (chargeToRoom ? bookings.find(b => b.id === selectedBookingId)?.guestName : accumPaidList.map(a => a.guestName).join(', '))
+        || (chargeToAccount ? customerAccounts.find(a => a.id === selectedAccountId)?.name : chargeToRoom ? bookings.find(b => b.id === selectedBookingId)?.guestName : accumPaidList.map(a => a.guestName).join(', '))
         || undefined,
-      ...paymentFields(due, chargeToRoom ? undefined : paymentMethod),
+      ...paymentFields(due, onCredit ? undefined : paymentMethod),
       totalPriceUSD: cartSubtotalUSD,
       vatRate: effectiveVatRate(company),
       guestBookingId: chargeToRoom ? selectedBookingId : undefined,
+      customerAccountId: chargeToAccount ? selectedAccountId : undefined,
+      customerAccountName: chargeToAccount ? customerAccounts.find(a => a.id === selectedAccountId)?.name : undefined,
       waiterId: effectiveWaiter,
       timestamp: new Date().toISOString()
     };
@@ -526,6 +546,8 @@ export default function POS({ company,
     setTableOrRoom('Table 1');
     setChargeToRoom(false);
     setSelectedBookingId('');
+    setChargeToAccount(false);
+    setSelectedAccountId('');
   };
 
   const printedVatRate = lastOrderPrinted?.vatRate ?? effectiveVatRate(company);
@@ -1486,16 +1508,44 @@ export default function POS({ company,
                       type="checkbox" 
                       id="roomCharge" 
                       checked={chargeToRoom}
-                      onChange={e => setChargeToRoom(e.target.checked)}
+                      onChange={e => { setChargeToRoom(e.target.checked); if (e.target.checked) { setChargeToAccount(false); setSelectedAccountId(''); } setOrderError(''); }}
                       className="rounded border-slate-300 text-orange-600"
                     />
                     <label htmlFor="roomCharge" className="text-xs text-slate-705 font-bold cursor-pointer">To Room?</label>
                   </div>
+                  {selectedDept !== 'Accommodation' && (
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <input
+                        type="checkbox"
+                        id="accountCharge"
+                        checked={chargeToAccount}
+                        onChange={e => { setChargeToAccount(e.target.checked); if (e.target.checked) { setChargeToRoom(false); setSelectedBookingId(''); } else setSelectedAccountId(''); setOrderError(''); }}
+                        className="rounded border-slate-300 text-orange-600"
+                      />
+                      <label htmlFor="accountCharge" className="text-xs text-slate-705 font-bold cursor-pointer">To Customer Account?</label>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* Conditional Destination detail forms */}
-              {chargeToRoom ? (
+              {chargeToAccount ? (
+                <div className="p-2.5 bg-violet-50 border border-violet-300 rounded-lg space-y-1 animate-fade-in">
+                  <label htmlFor="accountPick" className="text-[11px] font-bold text-violet-800 flex items-center gap-1">Customer account</label>
+                  <select
+                    id="accountPick"
+                    value={selectedAccountId}
+                    onChange={e => { setSelectedAccountId(e.target.value); setOrderError(''); }}
+                    className="w-full text-[11px] p-1 rounded-lg border border-slate-205 bg-white"
+                  >
+                    <option value="">-- Choose an account --</option>
+                    {chargeable.map(a => <option key={a.id} value={a.id}>{a.accountNumber} · {a.name}</option>)}
+                  </select>
+                  {chargeable.length === 0 && <p className="text-[11px] text-slate-500">No active customer accounts. Ask management to open one.</p>}
+                  <label className="text-[11px] font-bold text-slate-650 block pt-1">TABLE OR LOCATION</label>
+                  <input type="text" value={tableOrRoom} onChange={e => setTableOrRoom(e.target.value)} className="w-full text-[11px] p-1.5 rounded-lg border border-slate-205 bg-white focus:outline-none" placeholder="e.g. Table 18" />
+                </div>
+              ) : chargeToRoom ? (
                 <div className="p-2.5 bg-orange-50 border border-orange-600/35 rounded-lg space-y-1 animate-fade-in">
                   <label className="text-[11px] font-bold text-orange-700 flex items-center gap-1">
                     <Bookmark className="h-2.5 w-2.5" /> Room suite ledger
@@ -1527,7 +1577,7 @@ export default function POS({ company,
               <div className="space-y-1">
                 <label htmlFor="cartCustomer" className="text-[11px] font-bold text-slate-505 block">Customer Name (optional)</label>
                 <input id="cartCustomer" type="text" maxLength={120} value={customerName} onChange={e => setCustomerName(e.target.value)}
-                  placeholder={chargeToRoom ? 'Defaults to the room guest' : 'Printed on the receipt and invoice'}
+                  placeholder={chargeToAccount ? 'Defaults to the account name' : chargeToRoom ? 'Defaults to the room guest' : 'Printed on the receipt and invoice'}
                   className="w-full text-[11px] p-1.5 rounded-lg border border-slate-205 bg-white focus:outline-none" />
               </div>
               {currencyPicker}
@@ -1548,7 +1598,7 @@ export default function POS({ company,
                 </div>
               </div>
 
-              {!chargeToRoom && (
+              {!onCredit && (
                 <label className="flex items-center justify-between gap-3 text-xs font-bold text-slate-700">
                   Payment
                   <select value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value as 'Cash' | 'Card' | 'Mobile Pay'); setTendered(''); setOrderError(''); }} className="w-48 text-xs p-1.5 rounded-lg border border-slate-300 bg-white cursor-pointer">
@@ -1559,21 +1609,21 @@ export default function POS({ company,
                 </label>
               )}
 
-              {!chargeToRoom && paymentMethod === 'Cash' && (
+              {!onCredit && paymentMethod === 'Cash' && (
                 <TenderPanel total={cartTotal} currency={till.code} value={tendered} onChange={v => { setTendered(v); setOrderError(''); }} />
               )}
 
               {/* Submit Buttons */}
               <button
                 onClick={handleCheckout}
-                disabled={chargeToRoom && !selectedBookingId}
+                disabled={(chargeToRoom && !selectedBookingId) || (chargeToAccount && !selectedAccountId)}
                 className={`w-full py-2.5 rounded-lg text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                  chargeToRoom && !selectedBookingId 
+                  (chargeToRoom && !selectedBookingId) || (chargeToAccount && !selectedAccountId)
                     ? 'bg-slate-350 cursor-not-allowed text-slate-500' 
                     : 'bg-orange-600 hover:bg-orange-700'
                 }`}
               >
-                {chargeToRoom ? 'Validate Room Charge' : 'Transmit Ticket Order'}
+                {chargeToAccount ? 'Charge to Customer Account' : chargeToRoom ? 'Validate Room Charge' : 'Transmit Ticket Order'}
                 <ArrowRight className="h-3.5 w-3.5 text-orange-400" />
               </button>
 

@@ -25,7 +25,7 @@ interface Snapshot { rev: string; me: string; users: any[]; resetRequests: any[]
 interface KnownUser { userId: string; name: string; role: string; status: string; posTerminals: string[]; salt: string; hash: string; lastOnlineAt: number }
 
 const VERSION = process.env.CRESCENT_CLIENT_VERSION || 'dev';
-const NEWEST_FIRST = ['bookings', 'inventory', 'orders', 'staff', 'invoices', 'notifications', 'audits', 'goodsReceived', 'quotations', 'expenses', 'stockIssues', 'suppliers'];
+const NEWEST_FIRST = ['bookings', 'inventory', 'orders', 'staff', 'invoices', 'notifications', 'audits', 'goodsReceived', 'quotations', 'expenses', 'stockIssues', 'suppliers', 'customerAccounts', 'accountPayments'];
 const DOWN = [502, 503, 504, 530]; // what a proxy or tunnel in front of a stopped server answers
 const LOCK_MS = 30_000;
 
@@ -183,6 +183,7 @@ function checkOfflineOps(userId: string, ops: Op[], snap: Snapshot): { status: n
     if (op.collection === 'orders' && op.type === 'insert') {
       const o = op.data as POSOrder;
       if (!profile || !canAccess(profile.role as any, 'pos')) return { status: 403, body: { error: 'Your role cannot use the Point of Sale.' } };
+      if (o.customerAccountId) return refusal('Charging a customer account');
       if (o.guestBookingId || (o.paymentMethod && ['Room Charge', 'Charge to Room'].includes(o.paymentMethod))) return refusal('Charging a meal to a guest\'s room');
       const session = (snap.collections.posSessions || []).find(s => s.id === o.sessionId) as PosSession | undefined;
       if (!session || session.status !== 'Open' || session.terminal !== o.terminal) {
@@ -200,6 +201,8 @@ function checkOfflineOps(userId: string, ops: Op[], snap: Snapshot): { status: n
       return refusal('Changing the supplier register');
     } else if (op.collection === 'expenses') {
       return refusal('Capturing or changing an expense');
+    } else if (op.collection === 'customerAccounts' || op.collection === 'accountPayments') {
+      return refusal('Changing customer accounts');
     } else if (op.collection === 'invoices' || op.collection === 'bookings') {
       return refusal(op.collection === 'bookings' ? 'Taking payment for a stay' : 'Charging a guest\'s room');
     } else {

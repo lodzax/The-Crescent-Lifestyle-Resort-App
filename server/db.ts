@@ -23,6 +23,8 @@ export const COLLECTIONS = {
   expenses: { newestFirst: true },
   stockIssues: { newestFirst: true },
   suppliers: { newestFirst: true },
+  customerAccounts: { newestFirst: true },
+  accountPayments: { newestFirst: true },
 } as const;
 export type Collection = keyof typeof COLLECTIONS;
 

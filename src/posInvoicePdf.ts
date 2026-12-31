@@ -26,7 +26,7 @@ export function posInvoice(order: POSOrder, vatRate: number) {
     add('USD equivalent', money(order.totalPriceUSD));
     add('Rate per USD', String(Number(rate.toFixed(4))));
   }
-  if (!order.guestBookingId && order.paymentMethod) add('Payment method', order.paymentMethod);
+  if (!order.guestBookingId && !order.customerAccountId && order.paymentMethod) add('Payment method', order.paymentMethod);
   if (order.amountTendered !== undefined) {
     add('Amount tendered', money(order.amountTendered));
     add('Change', money(order.changeDue || 0));
@@ -35,7 +35,7 @@ export function posInvoice(order: POSOrder, vatRate: number) {
   return {
     number: order.orderNumber.replace('ORD-', 'INV-'),
     date: when(order.timestamp),
-    status: order.guestBookingId ? 'Charged to room - unpaid' : 'Paid in full',
+    status: order.guestBookingId ? 'Charged to room - unpaid' : order.customerAccountId ? `Charged to account ${order.customerAccountName || ''} - unpaid`.replace('  ', ' ') : 'Paid in full',
     customer: order.customerName || 'Walk-In Customer',
     tableOrRoom: order.tableOrRoom,
     vehicleReg: order.vehicleReg,

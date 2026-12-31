@@ -50,7 +50,7 @@ export const tillCurrencies = (settings: { currencies?: CustomCurrency[] }): str
 // was opened with it, or took or refunded cash in it, even if it has been switched off since
 export function closingCurrencies(settings: { currencies?: CustomCurrency[] }, session: PosSession, orders: POSOrder[]): string[] {
   const held = orders
-    .filter(o => !o.guestBookingId && o.paymentMethod === 'Cash')
+    .filter(o => !o.guestBookingId && !o.customerAccountId && o.paymentMethod === 'Cash')
     .filter(o => o.sessionId === session.id || o.voided?.refundSessionId === session.id || (o.returns || []).some(r => r.refundSessionId === session.id))
     .map(o => o.currency || 'USD');
   return [...new Set([...tillCurrencies(settings), ...Object.keys(session.openingFloat), ...held])];

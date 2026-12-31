@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.7.7.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.8.0.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -89,6 +89,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 | Analytics | ✓ | ✓ | | | | | | ✓ |
 | Reports | ✓ | ✓ | | | | | | ✓ |
 | Expenses ³ | ✓ | ✓ | | | | | | ✓ |
+| Customer Accounts ⁶ | ✓ | ✓ | | | | | | ✓ |
 | Audit Logs | ✓ | ✓ | | | | | | |
 | Training Guide | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | User Management | ✓ | | | | | | | |
@@ -99,6 +100,7 @@ Each role sees only its own pages in the left-hand menu. ✓ means the role can 
 ³ Finance can capture and edit expenses; only Admins and General Managers can delete one.
 ⁴ Finance can see what was issued; Admin, General Manager, Chef/Kitchen and Butcher/Cafe can also issue stock and close issues.
 ⁵ Admin, General Manager and Finance keep the register; Chef/Kitchen and Butcher/Cafe can look suppliers up. Only Admins and General Managers can delete a supplier.
+⁶ Admin, General Manager and Finance open accounts and record payments; only Admins and General Managers can delete an account (one with no activity) or a payment. Any till can charge to an account.
 
 Other rules worth telling trainees early:
 
@@ -283,6 +285,21 @@ On the **Restaurant** terminal a meal can go on the guest's bill instead of bein
 ![Charging a meal to Suite 105](images/pos-room-charge.png)
 
 The charge appears on the guest's folio ([3.3](#33-guest-ledger-the-guests-bill)) and their invoice in Billing.
+
+**Charge it to a customer account instead.** Regular customers who settle at the end of the month have a customer
+account ([6.6](#66-customer-accounts)). On any terminal except Entrance Gate and Suite Room Rate:
+
+1. Add the items, as usual.
+2. Tick **To Customer Account?** under **Ticket Route**.
+3. In **Customer account**, pick the customer. Only active accounts are listed.
+4. Press **Charge to Customer Account**. There is no payment method and nothing is paid at the till.
+5. The receipt reads **CUSTOMER ACCOUNT - NOT YET PAID** and has a line for the customer's **signature**. Have them sign it, and keep it.
+
+![Charging a meal to a customer account](images/accounts-pos-charge.png)
+
+If the charge would take the customer over their credit limit, or the account is on hold or closed, the till says so
+and nothing is printed or recorded: ask the customer to settle, or ask a manager. A charge needs a connection to the server
+([2.9](#29-when-the-server-cannot-be-reached)).
 Restaurant orders, room charges and table orders alike, also appear on the Kitchen board ([Module 4](#module-4-kitchen)).
 
 ### 2.6 Take payment for a stay
@@ -372,7 +389,7 @@ network fault does not stop the till. A yellow banner reads **Working offline**,
 4. Leave the computer switched on and connected to the network. When the server is back, the banner turns blue
    (**Sending ... saved changes**) and then disappears. Nothing needs to be pressed.
 
-Some things need the server and show a message instead: opening a till, charging a meal to a room, taking payment for a
+Some things need the server and show a message instead: opening a till, charging a meal to a room or a customer account, taking payment for a
 stay, voids and returns, and changes to bookings, stock or staff.
 
 > **Rules to stress:** never delete the saved data or uninstall the client while the banner says changes are waiting.
@@ -761,6 +778,54 @@ Use **Expenses** to record what the resort spends and to see where the money goe
 > Expenses need a connection to the server. A client computer that is **Offline** cannot capture or change them
 > ([2.9](#29-when-the-server-cannot-be-reached)): wait until it is back online.
 
+### 6.6 Customer Accounts
+
+**Who:** Admin, General Manager and Finance. The page is under **Finance** in the left-hand menu. Tills can charge to an account, but cashiers and
+receptionists cannot see the accounts' details or balances.
+
+Use **Customer Accounts** for customers who charge meals and drinks and pay later, usually at month end. Each account has a
+balance: what has been charged to it at the tills, less the payments received.
+
+**Open an account**
+
+1. Go to **Customer Accounts** and press **New account**.
+2. Enter the customer or company **name** (names are unique), whether it is an **Individual** or a **Company**, and the contact person, phone, email, address and tax number.
+3. Set the **Credit limit (USD)**. Leave it blank for no limit. A till will not charge beyond it.
+4. Choose the **Payment terms** (for example *Month end*) and press **Open account**. It gets a number such as *CA-00001*.
+
+To **put an account on hold** (nothing can be charged until it is Active again) or **close** it, press **Edit** and change the **Status**.
+An account with charges or payments is closed, not deleted.
+
+**Follow the balances**
+
+- The figures at the top show the **total owed to us**, the amount **older than 30 days**, and how many accounts are **over their credit limit**.
+- The list shows each account's balance and how much of it is over 30 days. Payments settle the oldest charges first.
+- **Open** shows the account's statement for a month: the opening balance, every charge (with the receipt number and what was bought), every payment, and the balance due. Use the arrows to move between months.
+
+![An account's statement](images/accounts-statement.png)
+
+**Record a payment**
+
+1. Press **Payment** on the account. The amount offered is the whole balance: change it for a part payment.
+2. Choose the **Date received**, the **Currency** (it is recorded in US dollars at the rate in Settings), **Paid by**, and type the deposit slip or transfer number as the **Reference**.
+3. Press **Record payment**. It gets a receipt number such as *AR-00001* and the balance goes down.
+
+![Recording a payment](images/accounts-payment.png)
+
+A payment cannot be edited. If one was entered wrongly, an Admin or General Manager deletes it (**Delete** beside it on the statement) and it is recorded again.
+
+**Month-end statements**
+
+On the **Month-end statements** tab, pick the month. Every account that had a balance or activity is listed with its opening balance, charges, payments and balance due.
+**Print** gives a page to send to the customer, and **Export CSV** saves the table.
+
+![Month-end statements](images/accounts-month-end.png)
+
+**Voids and returns.** A sale voided or returned in Sales comes off the account's balance. It is a credit for the customer, not a refund of cash.
+Everything is written to the **Audit Logs**: opening, changing and deleting accounts, each charge, and each payment.
+
+> Customer accounts need a connection to the server. A client computer that is **Offline** cannot charge to an account or change one ([2.9](#29-when-the-server-cannot-be-reached)).
+
 ---
 
 ## Module 7: Managers
@@ -938,6 +1003,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Opens a session with the correct float in each currency
 - [ ] Rings up a cash sale with change, a card sale and a sale in ZAR or BWP
 - [ ] Picks the right clerk or waiter, and adds a note to an item
+- [ ] Charges a sale to a customer account, gets the receipt signed, and knows what to do when the till refuses the charge
 - [ ] At the Entrance Gate, issues tickets to walk-in and drive-in visitors, with the vehicle's registration number
 - [ ] Prints a receipt and shows an A4 tax invoice
 - [ ] Closes the session with a correct count and reads the Z-report
@@ -979,6 +1045,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Reviews Z-reports and follows up Short and Over
 - [ ] Runs, views and downloads reports for a period
 - [ ] Captures an expense, finds it again with the filters, and reads the totals by category and month
+- [ ] Opens a customer account with a credit limit, records a payment against it and prints the month-end statement
 - [ ] Runs the Stock Issuing and Stock Usage and Wastage reports for a month, and knows why open issues are left out of usage
 
 **General Manager**
@@ -988,6 +1055,7 @@ Tick each item when the trainee has done it alone, without help. Keep the signed
 - [ ] Processes a return and a void with a reason
 - [ ] Reads Transactions and Audit Logs
 - [ ] Captures and corrects an expense, and deletes one entered by mistake
+- [ ] Puts a customer account on hold, and explains why an account with charges is closed rather than deleted
 - [ ] Closes a session that a cashier left open
 - [ ] Finds the **Offline · check** sales in Sales and reads why they were flagged
 - [ ] Deletes a stock item added by mistake, and knows why a menu item's stock cannot be deleted

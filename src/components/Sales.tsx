@@ -84,7 +84,7 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
     if (!reason.trim()) return setError('Give a reason.');
     const message = action === 'void'
       ? `Void ${order.orderNumber}? The whole sale is cancelled. This cannot be undone.`
-      : `Return these items on ${order.orderNumber} and refund ${formatAmount(returnValue(order, items).amount, saleOf(order).currency)}? This cannot be undone.`;
+      : `Return these items on ${order.orderNumber} and ${order.customerAccountId ? 'take' : 'refund'} ${formatAmount(returnValue(order, items).amount, saleOf(order).currency)}${order.customerAccountId ? ` off ${order.customerAccountName || 'the customer account'}` : ''}? This cannot be undone.`;
     if (!window.confirm(message)) return;
     setBusy(true); setError('');
     try {
@@ -218,6 +218,7 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
                         {order.paymentMethod && ` · ${order.paymentMethod}`}
                         {order.arrival && ` · ${order.arrival}${order.vehicleReg ? `, vehicle ${order.vehicleReg}` : ''}`}
                         {order.guestBookingId && ' · Charged to room'}
+                        {order.customerAccountId && ` · Charged to account ${order.customerAccountName || ''}`}
                         {amounts.currency !== 'USD' && ` · ${amounts.currency} at ${saleOf(order).rate} per USD`}
                       </p>
                       {order.recordedOffline && (
@@ -236,7 +237,7 @@ export default function Sales({ orders, company, onVoid, onReturn }: Props) {
                       {action && (
                         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2" aria-label={action === 'void' ? 'Void sale' : 'Process return'}>
                           <h4 className="font-bold text-slate-900">{action === 'void' ? `Void ${order.orderNumber}` : `Return items from ${order.orderNumber}`}</h4>
-                          {action === 'return' && <p className="text-sm">Refund <strong>{money(returnValue(order, chosen(order).filter(i => i.quantity > 0 && order.items[i.line])).amount)}</strong></p>}
+                          {action === 'return' && <p className="text-sm">{order.customerAccountId ? 'Credit to the account' : 'Refund'} <strong>{money(returnValue(order, chosen(order).filter(i => i.quantity > 0 && order.items[i.line])).amount)}</strong></p>}
                           <label className="block font-semibold text-slate-600 space-y-1">Reason
                             <input maxLength={300} value={reason} onChange={e => { setReason(e.target.value); setError(''); }} className={`${filterInput} w-full`} />
                           </label>

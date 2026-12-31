@@ -3,15 +3,16 @@ import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { COLLECTIONS, Collection, hashPassword, insertRecord, newId, passwordColumns, write } from './db';
-import { ALL_ROLES, canAccess, canDeleteExpense, canDeleteInventory, canDeleteSupplier, canManageSuppliers, canIssueStock, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
+import { ALL_ROLES, canAccess, canDeleteAccountRecords, canDeleteExpense, canDeleteInventory, canDeleteSupplier, canManageSuppliers, canIssueStock, canEditMenu, canUseTerminal, needsTerminal } from '../src/permissions';
 import { IDLE_TIMEOUT_MS, passwordProblem } from '../src/auth';
 import { COMPANY_FIELD_LIMITS, COMPANY_RATE_LIMITS, CompanyRateField, isValidRate } from '../src/company';
 import { expenseChanges, expenseProblem } from '../src/expenses';
+import { accountChanges, accountProblem, balanceOf, chargeProblem, paymentProblem } from '../src/customerAccounts';
 import { lineTotal } from '../src/receiving';
 import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
-import { BillingInvoice, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockIssue, Supplier } from '../src/types';
+import { AccountPayment, BillingInvoice, CustomerAccount, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockIssue, Supplier } from '../src/types';
 import { closingCurrencies, currenciesProblem, knownCurrencies, tillCurrencies } from '../src/currencies';
 import { buildZReport } from '../src/zReport';
 import { DEFAULT_COMPANY } from '../src/company';
@@ -163,6 +164,68 @@ async function nextExpenseNumber(c: PoolConnection): Promise<string> {
   return `EXP-CRES-${String(Number(row.v)).padStart(5, '0')}`;
 }
 
+// Account numbers and payment receipts are numbered from counters that are never reused
+async function nextCounted(c: PoolConnection, key: string, prefix: string): Promise<string> {
+  await c.query('INSERT INTO meta (k, v) VALUES (?, 1) ON DUPLICATE KEY UPDATE v = v + 1', [key]);
+  const [[row]] = await c.query<RowDataPacket[]>('SELECT v FROM meta WHERE k = ?', [key]);
+  return `${prefix}${String(Number(row.v)).padStart(5, '0')}`;
+}
+
+// What a customer account owes right now, from its charges and payments
+async function accountBalance(c: PoolConnection, accountId: string): Promise<number> {
+  const [orderRows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'orders'");
+  const [payRows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'accountPayments'");
+  const orders = (orderRows.map(r => JSON.parse(r.data)) as POSOrder[]).filter(o => o.customerAccountId === accountId);
+  return balanceOf(accountId, orders, (payRows.map(r => JSON.parse(r.data)) as AccountPayment[]));
+}
+
+// A till may charge only an Active account and never beyond its credit limit. The server decides, whatever the screen showed.
+async function checkAccountCharge(c: PoolConnection, order: POSOrder): Promise<CustomerAccount> {
+  if (order.guestBookingId) throw new HttpError(400, 'A sale is charged to a room or to a customer account, not both.');
+  if (order.paymentMethod) throw new HttpError(400, 'A sale charged to a customer account is not paid at the till.');
+  if (!(order.totalPriceUSD > 0)) throw new HttpError(400, 'There is nothing to charge to the account.');
+  if (order.items.some(i => isStayPayment(i))) throw new HttpError(400, 'A stay payment cannot be charged to a customer account.');
+  const account = await readRecord<CustomerAccount>(c, 'customerAccounts', order.customerAccountId!);
+  const problem = chargeProblem(account, account ? await accountBalance(c, account.id) : 0, order.totalPriceUSD);
+  if (problem) throw new HttpError(409, problem);
+  return account!;
+}
+
+const accountLine = (a: CustomerAccount) => `${a.accountNumber} (${a.name}, ${a.kind}, limit ${a.creditLimitUSD > 0 ? `USD ${a.creditLimitUSD.toFixed(2)}` : 'none'}, ${a.paymentTerms}, ${a.status})`;
+
+// The customer account register: names are unique, and an account with charges or payments is closed rather than deleted.
+async function checkAccountChange(c: PoolConnection, user: SessionUser, type: Op['type'], op: Op) {
+  if (!canAccess(user.role, 'accounts')) throw new HttpError(403, 'Your role cannot change customer accounts.');
+  if (type === 'delete') {
+    if (!canDeleteAccountRecords(user.role)) throw new HttpError(403, 'Only an Admin or General Manager can delete a customer account.');
+    const [orders] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'orders'");
+    const [pays] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'accountPayments'");
+    if (orders.some(r => JSON.parse(r.data).customerAccountId === op.id) || pays.some(r => JSON.parse(r.data).accountId === op.id)) {
+      throw new HttpError(409, 'This account has charges or payments, so it cannot be deleted. Set its status to Closed instead.');
+    }
+    return;
+  }
+  const problem = accountProblem(op.data);
+  if (problem) throw new HttpError(400, problem);
+  const key = nameKey(op.data.name);
+  const [rows] = await c.query<RowDataPacket[]>("SELECT id, data FROM records WHERE collection = 'customerAccounts'");
+  const clash = rows.find(r => r.id !== op.id && nameKey(JSON.parse(r.data).name) === key);
+  if (clash) throw new HttpError(409, `There is already an account named "${JSON.parse(clash.data).name}".`);
+}
+
+async function checkAccountPayment(c: PoolConnection, user: SessionUser, type: Op['type'], op: Op) {
+  if (!canAccess(user.role, 'accounts')) throw new HttpError(403, 'Your role cannot take payments on customer accounts.');
+  if (type === 'update') throw new HttpError(403, 'A payment cannot be edited. Delete it (Admin or General Manager) and record it again.');
+  if (type === 'delete') {
+    if (!canDeleteAccountRecords(user.role)) throw new HttpError(403, 'Only an Admin or General Manager can delete a payment.');
+    return;
+  }
+  const problem = paymentProblem(op.data, knownCurrencies({ ...DEFAULT_COMPANY, ...(await readRecord<object>(c, 'settings', 'company')) }));
+  if (problem) throw new HttpError(400, problem);
+  const account = await readRecord<CustomerAccount>(c, 'customerAccounts', op.data.accountId);
+  if (!account) throw new HttpError(409, 'That customer account no longer exists.');
+}
+
 // Stock issued to the Kitchen or Cafe Bar. The server takes it off the shelf in the same step as it records the
 // issue, so a number can never be issued twice and stock cannot go below zero.
 async function nextIssueNumber(c: PoolConnection): Promise<string> {
@@ -288,7 +351,7 @@ async function checkSaleSession(c: PoolConnection, order: POSOrder) {
   if (!session || session.status !== 'Open' || session.terminal !== order.terminal || order.terminal !== belongsTo) {
     throw new HttpError(409, `Open a POS session on ${belongsTo} before selling. The sale was not recorded.`);
   }
-  if (!order.guestBookingId && order.totalPriceUSD > 0 && !['Cash', 'Card', 'Mobile Pay'].includes(order.paymentMethod || '')) {
+  if (!order.guestBookingId && !order.customerAccountId && order.totalPriceUSD > 0 && !['Cash', 'Card', 'Mobile Pay'].includes(order.paymentMethod || '')) {
     throw new HttpError(400, 'Choose how the sale was paid.');
   }
 }
@@ -465,6 +528,7 @@ async function applyOfflineOp(c: PoolConnection, user: SessionUser & { status?: 
   if (typeof op?.id !== 'string' || !op.id || op.id.length > 64) throw new HttpError(400, 'Invalid change');
   if (op.collection === 'orders' && op.type === 'insert') {
     const doc = op.data;
+    if (doc?.customerAccountId) throw new HttpError(403, 'Charging a customer account needs a connection to the server.');
     if (!doc || doc.id !== op.id || typeof doc.orderNumber !== 'string' || !Array.isArray(doc.items) || !Number.isFinite(doc.totalPriceUSD) || typeof doc.department !== 'string') {
       throw new HttpError(400, 'This sale is not complete.');
     }
@@ -541,12 +605,14 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     }
   }
   if (collection === 'suppliers') await checkSupplierChange(c, user, type, op);
+  if (collection === 'customerAccounts') await checkAccountChange(c, user, type, op);
+  if (collection === 'accountPayments') await checkAccountPayment(c, user, type, op);
   if (collection === 'stockIssues' && !canIssueStock(user.role)) throw new HttpError(403, 'Your role cannot issue stock.');
   if (collection === 'inventory' && type !== 'delete') checkInventoryFields(op.data);
   if (collection === 'posSessions') throw new HttpError(403, 'POS sessions are opened and closed from the Point of Sale.');
-  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted' && collection !== 'inventory' && collection !== 'expenses' && collection !== 'suppliers') throw new HttpError(403, 'These records cannot be deleted.');
+  if (type === 'delete' && collection !== 'posItems' && collection !== 'posDeleted' && collection !== 'inventory' && collection !== 'expenses' && collection !== 'suppliers' && collection !== 'customerAccounts' && collection !== 'accountPayments') throw new HttpError(403, 'These records cannot be deleted.');
   if (type === 'delete' && collection === 'inventory') await checkInventoryDelete(c, user, id);
-  if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived')) throw new HttpError(403, 'History records cannot be edited.');
+  if (type === 'update' && (collection === 'audits' || collection === 'notifications' || collection === 'goodsReceived' || collection === 'accountPayments')) throw new HttpError(403, 'History records cannot be edited.');
   if (collection === 'posItems' || collection === 'posDeleted') await checkMenuChange(c, user, op);
   if (user.role === 'Cashier') await checkCashierChange(c, user, op, withSale);
 
@@ -562,11 +628,17 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       if (doc.terminal) doc = { ...doc, terminal: currentTerminalName(doc.terminal) }; // a screen or offline outbox from before the rename
       await checkSaleSession(c, doc);
       requireTerminal(user, doc.terminal);
-      doc = { ...withArrival(doc), voided: undefined, returns: undefined, soldBy: user.name };
+      doc = { ...withArrival(doc), voided: undefined, returns: undefined, soldBy: user.name, customerAccountName: undefined };
+      if (doc.customerAccountId) {
+        const account = await checkAccountCharge(c, doc);
+        doc = { ...doc, customerAccountName: account.name, customerName: doc.customerName || account.name };
+      }
     }
     if (collection === 'quotations') doc = { ...doc, quoteNumber: await nextQuoteNumber(c), createdBy: user.name, timestamp: new Date().toISOString() };
     if (collection === 'stockIssues') doc = await issueStock(c, user, doc);
     if (collection === 'suppliers') doc = { ...doc, name: doc.name.trim(), formerNames: undefined, createdBy: user.name, timestamp: new Date().toISOString(), updatedBy: undefined, updatedAt: undefined };
+    if (collection === 'customerAccounts') doc = { ...doc, name: doc.name.trim(), accountNumber: await nextCounted(c, 'accountSeq', 'CA-'), createdBy: user.name, timestamp: new Date().toISOString(), updatedBy: undefined, updatedAt: undefined };
+    if (collection === 'accountPayments') doc = { ...doc, receiptNumber: await nextCounted(c, 'accountReceiptSeq', 'AR-'), receivedBy: user.name, timestamp: new Date().toISOString() };
     if (collection === 'expenses') {
       doc = { ...doc, expenseNumber: await nextExpenseNumber(c), capturedBy: user.name, timestamp: new Date().toISOString(), updatedBy: undefined, updatedAt: undefined };
     }
@@ -581,6 +653,13 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     if (collection === 'suppliers') await audit(c, user, 'Create Supplier', `Registered ${doc.name} (${doc.category}, ${doc.paymentTerms}, ${doc.status})`, 'Procurement');
     if (collection === 'inventory') await menuFromInventory(c, user, doc as InventoryItem);
     if (collection === 'expenses') await audit(c, user, 'Create Expense', `Captured ${expenseLine(doc)}`, 'Finance');
+    if (collection === 'customerAccounts') await audit(c, user, 'Create Customer Account', `Opened ${accountLine(doc as CustomerAccount)}`, 'Finance');
+    if (collection === 'accountPayments') {
+      const account = await readRecord<CustomerAccount>(c, 'customerAccounts', doc.accountId);
+      const left = await accountBalance(c, doc.accountId);
+      await audit(c, user, 'Account Payment', `${doc.receiptNumber}: received ${doc.currency} ${doc.amount.toFixed(2)} (USD ${doc.amountUSD.toFixed(2)}) by ${doc.method} on ${account?.accountNumber} ${account?.name}; balance now USD ${left.toFixed(2)}`, 'Finance');
+    }
+    if (collection === 'orders' && doc.customerAccountId) await audit(c, user, 'Account Charge', `${doc.orderNumber} charged to ${doc.customerAccountName}: USD ${doc.totalPriceUSD.toFixed(2)} (${doc.terminal})`, doc.department);
     return;
   }
 
@@ -590,6 +669,12 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
     await c.query('DELETE FROM records WHERE collection = ? AND id = ?', [collection, id]);
     if (collection === 'suppliers' && row) await audit(c, user, 'Delete Supplier', `Deleted ${JSON.parse(row.data).name}`, 'Procurement');
     if (collection === 'expenses' && row) await audit(c, user, 'Delete Expense', `Deleted ${expenseLine(JSON.parse(row.data))}`, 'Finance');
+    if (collection === 'customerAccounts' && row) await audit(c, user, 'Delete Customer Account', `Deleted ${accountLine(JSON.parse(row.data))}`, 'Finance');
+    if (collection === 'accountPayments' && row) {
+      const p = JSON.parse(row.data) as AccountPayment;
+      const account = await readRecord<CustomerAccount>(c, 'customerAccounts', p.accountId);
+      await audit(c, user, 'Delete Account Payment', `${p.receiptNumber}: removed ${p.currency} ${p.amount.toFixed(2)} (USD ${p.amountUSD.toFixed(2)}) received ${p.date} on ${account?.accountNumber} ${account?.name}`, 'Finance');
+    }
     return;
   }
   if (!row) throw new HttpError(409, 'This record was removed on another computer.');
@@ -636,6 +721,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
       }
     }
   }
+  if (collection === 'customerAccounts') next = { ...next, name: next.name.trim(), accountNumber: current.accountNumber, createdBy: current.createdBy, timestamp: current.timestamp, updatedBy: user.name, updatedAt: new Date().toISOString() };
   if (collection === 'expenses') next = { ...next, expenseNumber: current.expenseNumber, capturedBy: current.capturedBy, timestamp: current.timestamp, updatedBy: user.name, updatedAt: new Date().toISOString() };
 
   await c.query('UPDATE records SET data = ?, version = version + 1 WHERE collection = ? AND id = ?', [JSON.stringify(next), collection, id]);
@@ -643,6 +729,10 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   if (collection === 'suppliers') {
     const changes = supplierChanges(current, next);
     await audit(c, user, 'Update Supplier', `${current.name}: ${changes.length ? changes.join('; ') : 'no field changed'}`, 'Procurement');
+  }
+  if (collection === 'customerAccounts') {
+    const changes = accountChanges(current, next);
+    await audit(c, user, 'Update Customer Account', `${current.accountNumber} (${current.name}): ${changes.length ? changes.join('; ') : 'no field changed'}`, 'Finance');
   }
   if (collection === 'expenses') {
     const changes = expenseChanges(current, next);
@@ -890,6 +980,14 @@ export function createApp(pool: Pool, staticDir: string) {
         if (r.collection === 'audits' && !canAccess(req.user.role, 'auditlogs') && doc.userId !== req.user.id) continue;
         if (r.collection === 'expenses' && !canAccess(req.user.role, 'expenses')) continue;
         if (r.collection === 'suppliers' && !canAccess(req.user.role, 'suppliers')) continue;
+        if (r.collection === 'accountPayments' && !canAccess(req.user.role, 'accounts')) continue;
+        // The tills need only the names to charge; contact details, credit limits and notes stay with management
+        if (r.collection === 'customerAccounts' && !canAccess(req.user.role, 'accounts')) {
+          if (!canAccess(req.user.role, 'pos')) continue;
+          collections[r.collection].push({ id: doc.id, accountNumber: doc.accountNumber, name: doc.name, kind: doc.kind, status: doc.status, creditLimitUSD: 0, contactPerson: '', phone: '', email: '', address: '', taxNumber: '', paymentTerms: '', notes: '', createdBy: '', timestamp: doc.timestamp });
+          versions[`${r.collection}/${r.id}`] = r.version;
+          continue;
+        }
         collections[r.collection].push(doc);
         versions[`${r.collection}/${r.id}`] = r.version;
       }
@@ -937,6 +1035,19 @@ export function createApp(pool: Pool, staticDir: string) {
       await audit(c, req.user, 'Enrol Client Computer', `${name} can now send sales recorded offline (signed in as ${req.user.name})`);
     });
     return { id, secret };
+  }));
+
+  // A till asks before it rings up a charge, so the cashier learns about a credit limit or a held account before the receipt prints.
+  // The sale is checked again when it is saved.
+  app.post('/api/accounts/:id/check', auth, route(async req => {
+    if (!canAccess(req.user.role, 'pos')) throw new HttpError(403, 'Your role cannot use the Point of Sale.');
+    const amount = Number(req.body?.amountUSD);
+    if (!(amount > 0) || !Number.isFinite(amount)) throw new HttpError(400, 'There is nothing to charge to the account.');
+    await write(pool, async c => {
+      const account = await readRecord<CustomerAccount>(c, 'customerAccounts', String(req.params.id));
+      const problem = chargeProblem(account, account ? await accountBalance(c, account.id) : 0, amount);
+      if (problem) throw new HttpError(409, problem);
+    });
   }));
 
   app.get('/api/devices', auth, adminOnly, route(async () => {

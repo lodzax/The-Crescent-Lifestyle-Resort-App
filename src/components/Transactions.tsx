@@ -7,10 +7,11 @@ import { exportToCSV } from '../utils';
 import SalesFilters, { filterInput, useSalesFilters } from './SalesFilters';
 import Pagination, { usePagination } from './Pagination';
 
-const TYPES: TransactionType[] = ['Sale', 'Room charge', 'Return', 'Void'];
+const TYPES: TransactionType[] = ['Sale', 'Room charge', 'Account charge', 'Return', 'Void'];
 const TYPE_STYLE: Record<TransactionType, string> = {
   Sale: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   'Room charge': 'bg-sky-50 text-sky-700 border-sky-200',
+  'Account charge': 'bg-violet-50 text-violet-700 border-violet-200',
   Return: 'bg-amber-50 text-amber-700 border-amber-200',
   Void: 'bg-rose-50 text-rose-700 border-rose-200',
 };
@@ -29,7 +30,7 @@ export default function Transactions({ orders }: { orders: POSOrder[] }) {
   const pg = usePagination(list, `${filters.key}|${type}`, 'crescent_page_transactions');
   const net = list.reduce((s, t) => s + t.amountUSD, 0);
 
-  const payment = (t: Transaction) => t.order.guestBookingId ? 'Room account' : t.order.paymentMethod || '';
+  const payment = (t: Transaction) => t.order.guestBookingId ? 'Room account' : t.order.customerAccountId ? `Customer account ${t.order.customerAccountName || ''}`.trim() : t.order.paymentMethod || '';
   const exportCsv = () => exportToCSV(list.map(t => ({
     'Date & time': when(t.timestamp), Type: t.type, Receipt: t.order.orderNumber, Terminal: t.terminal, Customer: t.order.customerName || '',
     'Processed by': t.by, Payment: payment(t), Currency: t.currency, Amount: Number(t.amount.toFixed(2)), 'Amount (USD)': Number(t.amountUSD.toFixed(2)), Reason: t.reason,
