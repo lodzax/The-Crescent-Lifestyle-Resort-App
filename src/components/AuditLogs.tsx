@@ -45,7 +45,7 @@ export default function AuditLogs({
 }: AuditLogsProps) {
   
   // Security clearance verification
-  const isAuthorized = role === 'Admin' || role === 'General Manager';
+  const isAuthorized = role === 'Admin' || role === 'General Manager' || role === 'Director';
 
   // Filters State
   const [searchTerm, setSearchTerm] = useState('');
@@ -88,7 +88,7 @@ export default function AuditLogs({
           Accessing the Crescent Operational Audit Log Ledger requires high-tier **Security Clearance / Management Credentials**.
         </p>
         <p className="text-xs text-red-500 mt-4 bg-red-50 border border-red-100 px-3 py-1 rounded-lg">
-          Required Roles: Admin / General Manager. Current Role: {role}
+          Required Roles: Admin / General Manager / Director. Current Role: {role}
         </p>
       </div>
     );

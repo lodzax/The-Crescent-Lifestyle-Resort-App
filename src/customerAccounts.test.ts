@@ -19,8 +19,8 @@ const payment = (id: string, day: string, usd: number): AccountPayment => ({
 });
 
 test('only management and Finance open the Customer Accounts page; only Admin and General Manager delete', () => {
-  assert.deepEqual(ALL_ROLES.filter(r => canAccess(r, 'accounts')).sort(), ['Admin', 'Finance', 'General Manager']);
-  assert.deepEqual(ALL_ROLES.filter(canDeleteAccountRecords).sort(), ['Admin', 'General Manager']);
+  assert.deepEqual(ALL_ROLES.filter(r => canAccess(r, 'accounts')).sort(), ['Accountant', 'Admin', 'Director', 'Finance', 'General Manager']);
+  assert.deepEqual(ALL_ROLES.filter(canDeleteAccountRecords).sort(), ['Admin', 'Director', 'General Manager']);
 });
 
 test('account details are validated', () => {

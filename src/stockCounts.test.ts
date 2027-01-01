@@ -19,7 +19,7 @@ test('a stock count is validated', () => {
 test('variances are worked out to the gram', () => assert.equal(gram(7.125 - 6.8), 0.325));
 
 test('who may count: kitchen staff the Kitchen, till staff the terminals, never Finance', () => {
-  assert.deepEqual(ALL_ROLES.filter(r => canCountStock(r, 'Kitchen')).sort(), ['Admin', 'Chef/Kitchen', 'General Manager']);
+  assert.deepEqual(ALL_ROLES.filter(r => canCountStock(r, 'Kitchen')).sort(), ['Admin', 'Chef/Kitchen', 'Director', 'General Manager']);
   assert.ok(!canCountStock('Finance', 'Butchery') && !canCountStock('Finance', 'Cafe Bar'));
   assert.ok(canCountStock('Butcher/Cafe', 'Butchery') && canCountStock('Cashier', 'Cafe Bar') && !canCountStock('Butcher/Cafe', 'Kitchen'));
 });

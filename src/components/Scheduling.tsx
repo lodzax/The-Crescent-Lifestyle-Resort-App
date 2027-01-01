@@ -156,7 +156,7 @@ export default function Scheduling({
             </button>
           )}
 
-          {role === 'Admin' || role === 'General Manager' ? (
+          {role === 'Admin' || role === 'General Manager' || role === 'Director' ? (
             <button
               onClick={() => setShowAddForm(!showAddForm)}
               className="flex items-center gap-1 bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer border border-slate-950 shadow-xs"
@@ -373,7 +373,7 @@ export default function Scheduling({
                         value={st.hoursLogged}
                         onChange={(e) => handleLoggedHoursChange(st.id, e.target.value)}
                         className="w-10 text-center text-xs font-bold bg-transparent focus:outline-none border-b border-transparent focus:border-slate-500"
-                        disabled={role !== 'Admin' && role !== 'General Manager'}
+                        disabled={role !== 'Admin' && role !== 'General Manager' && role !== 'Director'}
                       />
                       <span className="text-xs text-slate-450 font-sans">hrs</span>
                     </div>

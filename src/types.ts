@@ -1,4 +1,4 @@
-export type OperationalRole = 'Admin' | 'General Manager' | 'Receptionist' | 'Cashier' | 'Chef/Kitchen' | 'Butler/Events' | 'Butcher/Cafe' | 'Finance';
+export type OperationalRole = 'Admin' | 'General Manager' | 'Receptionist' | 'Cashier' | 'Chef/Kitchen' | 'Butler/Events' | 'Butcher/Cafe' | 'Finance' | 'Director' | 'Accountant';
 
 export interface UserRoleProfile {
   id: string;

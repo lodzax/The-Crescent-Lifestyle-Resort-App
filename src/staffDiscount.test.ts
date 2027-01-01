@@ -35,4 +35,4 @@ test('the server accepts only a true staff price for a known staff member', () =
   assert.match(staffDiscountProblem(sale(2, 1, 'C1'), menu, known)!, /not a Butchery item/, 'cafe drinks are not discounted');
 });
 
-test('only an Admin or General Manager approves a staff discount', () => assert.deepEqual(ALL_ROLES.filter(canApproveDiscount).sort(), ['Admin', 'General Manager']));
+test('only an Admin, General Manager or Director approves a staff discount', () => assert.deepEqual(ALL_ROLES.filter(canApproveDiscount).sort(), ['Admin', 'Director', 'General Manager']));

@@ -87,11 +87,13 @@ import { effectiveVatRate, invoiceTotals, withoutAddedVat } from './vat';
 // Helper to convert rate
 import { registerCurrencies } from './currencies';
 import { menuAfterMove } from './menuFromStock';
+import Requisitions from './components/Requisitions';
+import { Requisition } from './requisitions';
 import { currencyRates, isStockTracked, buildInventoryForPosItem, withoutServiceStock } from './data';
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', bookings: 'Bookings', guestledger: 'Guest Ledger', pos: 'Point of Sale', kitchen: 'Kitchen',
-  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', accounts: 'Customer Accounts', expenses: 'Expenses', issuing: 'Stock Issuing', suppliers: 'Suppliers', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
+  inventory: 'Inventory', receiving: 'Goods Receiving', scheduling: 'Staff Roster', sales: 'Sales', transactions: 'Transactions', zreports: 'Z-Reports', billing: 'Billing', quotations: 'Quotations', accounts: 'Customer Accounts', expenses: 'Expenses', requisitions: 'Requisitions', issuing: 'Stock Issuing', suppliers: 'Suppliers', reports: 'Reports', analytics: 'Analytics', auditlogs: 'Audit Logs', training: 'Training Guide', users: 'User Management', settings: 'Settings'
 };
 
 // App state keys and the server collection each one is stored in
@@ -133,6 +135,7 @@ export default function App() {
   const [accountPayments, setAccountPayments] = useState<AccountPayment[]>([]);
   const [stockIssues, setStockIssues] = useState<StockIssue[]>([]);
   const [stockCounts, setStockCounts] = useState<StockCount[]>([]);
+  const [requisitions, setRequisitions] = useState<Requisition[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [posSessions, setPosSessions] = useState<PosSession[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
@@ -178,6 +181,7 @@ export default function App() {
     setQuotations(c.quotations);
     setStockIssues(c.stockIssues || []);
     setStockCounts(c.stockCounts || []);
+    setRequisitions(c.requisitions || []);
     setSuppliers(c.suppliers || []);
     setExpenses(c.expenses || []); // a copy saved by an older version of the app has none
     setCustomerAccounts(c.customerAccounts || []);
@@ -341,6 +345,20 @@ export default function App() {
   };
 
   // The server does the work (stock, invoice, audit) in one step; the screen then reloads from it
+  // Requisitions are submitted and decided on the server, which numbers them and moves them along the approval steps
+  const handleSubmitRequisition = async (doc: object) => {
+    await api('POST', '/requisitions', doc);
+    await syncRef.current?.refresh(true);
+  };
+  const handleDecideRequisition = async (r: Requisition, decision: 'approve' | 'reject', note: string) => {
+    try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/decision`, { decision, note, status: r.status }); }
+    finally { await syncRef.current?.refresh(true); }
+  };
+  const handleCancelRequisition = async (r: Requisition) => {
+    try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/cancel`, {}); }
+    finally { await syncRef.current?.refresh(true); }
+  };
+
   const handleSaleAction = async (orderId: string, action: 'void' | 'return', body: object) => {
     await api('POST', `/sales/${encodeURIComponent(orderId)}/${action}`, body);
     await syncRef.current?.refresh(true);
@@ -1310,6 +1328,10 @@ export default function App() {
 
                 {activeTab === 'accounts' && (
                   <CustomerAccounts accounts={customerAccounts} orders={orders} payments={accountPayments} role={currentRole} company={company} onSaveAccount={handleSaveAccount} onDeleteAccount={handleDeleteAccount} onAddPayment={handleAddAccountPayment} onDeletePayment={handleDeleteAccountPayment} />
+                )}
+
+                {activeTab === 'requisitions' && currentUser && (
+                  <Requisitions requisitions={requisitions} user={{ id: currentUser.id, name: currentUser.name, role: currentRole }} onSubmit={handleSubmitRequisition} onDecide={handleDecideRequisition} onCancel={handleCancelRequisition} />
                 )}
 
                 {activeTab === 'expenses' && (

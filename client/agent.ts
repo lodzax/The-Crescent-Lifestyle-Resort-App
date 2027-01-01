@@ -25,7 +25,7 @@ interface Snapshot { rev: string; me: string; users: any[]; resetRequests: any[]
 interface KnownUser { userId: string; name: string; role: string; status: string; posTerminals: string[]; salt: string; hash: string; lastOnlineAt: number }
 
 const VERSION = process.env.CRESCENT_CLIENT_VERSION || 'dev';
-const NEWEST_FIRST = ['bookings', 'inventory', 'orders', 'staff', 'invoices', 'notifications', 'audits', 'goodsReceived', 'quotations', 'expenses', 'stockIssues', 'suppliers', 'customerAccounts', 'accountPayments', 'stockCounts'];
+const NEWEST_FIRST = ['bookings', 'inventory', 'orders', 'staff', 'invoices', 'notifications', 'audits', 'goodsReceived', 'quotations', 'expenses', 'requisitions', 'stockIssues', 'suppliers', 'customerAccounts', 'accountPayments', 'stockCounts'];
 const DOWN = [502, 503, 504, 530]; // what a proxy or tunnel in front of a stopped server answers
 const LOCK_MS = 30_000;
 
@@ -200,6 +200,8 @@ function checkOfflineOps(userId: string, ops: Op[], snap: Snapshot): { status: n
       return refusal('Issuing stock');
     } else if (op.collection === 'stockCounts') {
       return refusal('Recording a stock count');
+    } else if (op.collection === 'requisitions') {
+      return refusal('A requisition');
     } else if (op.collection === 'suppliers') {
       return refusal('Changing the supplier register');
     } else if (op.collection === 'expenses') {
@@ -421,6 +423,7 @@ function offlineApi(req: http.IncomingMessage, method: string, pathName: string,
   if (close && method === 'POST') return offlineClose(who.userId, decodeURIComponent(close[1]), json);
   if (pathName === '/api/pos-sessions' && method === 'POST') return refusal('Opening a till');
   if (/^\/api\/sales\//.test(pathName)) return refusal('Voiding or returning a sale');
+  if (/^\/api\/requisitions/.test(pathName)) return refusal('A requisition');
   return down;
 }
 

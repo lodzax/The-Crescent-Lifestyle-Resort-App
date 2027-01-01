@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.8.8.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.9.0.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -69,38 +69,42 @@ action is logged against the person who is signed in.
 
 Each role sees only its own pages in the left-hand menu. ✓ means the role can open the page.
 
-| Page | Admin | General Manager | Receptionist | Cashier | Chef/Kitchen | Butler/Events | Butcher/Cafe | Finance |
-|---|---|---|---|---|---|---|---|---|
-| Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Bookings | ✓ | ✓ | ✓ | | | ✓ | | |
-| Guest Ledger | ✓ | ✓ | ✓ | | | | | ✓ |
-| Point of Sale | ✓ | ✓ | ✓ ¹ | ✓ ¹ | ✓ | ✓ | ✓ | ✓ |
-| Sales (void and return) | ✓ | ✓ | | | | | | |
-| Transactions | ✓ | ✓ | | | | | | |
-| Z-Reports | ✓ | ✓ | | | | | | ✓ |
-| Kitchen | ✓ | ✓ | | | ✓ | | | |
-| Inventory | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
-| Goods Receiving | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
-| Stock Issuing ⁴ | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
-| Suppliers ⁵ | ✓ | ✓ | | | ✓ | | ✓ | ✓ |
-| Staff Roster | ✓ | ✓ ² | ✓ | | | | | ✓ |
-| Billing | ✓ | ✓ | ✓ | | | | | ✓ |
-| Quotations | ✓ | ✓ | ✓ | | | | | ✓ |
-| Analytics | ✓ | ✓ | | | | | | ✓ |
-| Reports | ✓ | ✓ | | | | | | ✓ |
-| Expenses ³ | ✓ | ✓ | | | | | | ✓ |
-| Customer Accounts ⁶ | ✓ | ✓ | | | | | | ✓ |
-| Audit Logs | ✓ | ✓ | | | | | | |
-| Training Guide | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| User Management | ✓ | | | | | | | |
-| Settings | ✓ | | | | | | | |
+A **Director** has the same access and powers as a General Manager (including approving a staff discount). An **Accountant** has the same access as Finance. Only an Admin can give someone a role, under **User Management**.
+
+| Page | Admin | General Manager | Director | Receptionist | Cashier | Chef/Kitchen | Butler/Events | Butcher/Cafe | Finance | Accountant |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Bookings | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | |
+| Guest Ledger | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
+| Point of Sale | ✓ | ✓ | ✓ | ✓ ¹ | ✓ ¹ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Sales (void and return) | ✓ | ✓ | ✓ | | | | | | | |
+| Transactions | ✓ | ✓ | ✓ | | | | | | | |
+| Z-Reports | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
+| Kitchen | ✓ | ✓ | ✓ | | | ✓ | | | | |
+| Inventory | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ |
+| Goods Receiving | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ |
+| Stock Issuing ⁴ | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ |
+| Suppliers ⁵ | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ |
+| Requisitions ⁷ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Staff Roster | ✓ | ✓ ² | ✓ ² | ✓ | | | | | ✓ | ✓ |
+| Billing | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
+| Quotations | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
+| Analytics | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
+| Reports | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
+| Expenses ³ | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
+| Customer Accounts ⁶ | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
+| Audit Logs | ✓ | ✓ | ✓ | | | | | | | |
+| Training Guide | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| User Management | ✓ | | | | | | | | | |
+| Settings | ✓ | | | | | | | | | |
 
 ¹ Cashiers and Receptionists can only use the POS terminals an administrator has ticked for them.
-² Only Admins and General Managers can log shifts and enter hours worked; the others can only view the roster.
+² Only Admins, General Managers and Directors can log shifts and enter hours worked; the others can only view the roster.
 ³ Finance can capture and edit expenses; only Admins and General Managers can delete one.
 ⁴ Finance can see what was issued; Admin, General Manager, Chef/Kitchen and Butcher/Cafe can also issue stock and close issues.
 ⁵ Admin, General Manager and Finance keep the register; Chef/Kitchen and Butcher/Cafe can look suppliers up. Only Admins and General Managers can delete a supplier.
 ⁶ Admin, General Manager and Finance open accounts and record payments; only Admins and General Managers can delete an account (one with no activity) or a payment. Any till can charge to an account.
+⁷ Everyone can raise a requisition and sees their own. The General Manager, Finance, Accountant, Director and Admin see all of them, but only the role whose turn it is can approve.
 
 Other rules worth telling trainees early:
 
@@ -688,6 +692,23 @@ and the payment terms agreed.
 - Registering, editing and deleting are written to the audit log, and need a connection to the server.
 
 ---
+
+
+### Requisitions
+
+Use **Requisitions** (Operations menu) to ask for something to be bought.
+
+1. Press **New requisition**. Enter a **title**, the **department**, the date it is **needed by**, the **priority** and **why it is needed**.
+2. Add each item with its quantity, unit and estimated cost each. The estimated total updates as you type.
+3. Press **Submit for approval**. The requisition gets a number such as REQ-00001.
+
+Every requisition is approved in the same order:
+
+1. **General Manager**
+2. **Finance**
+3. **Accountant or Director** (either one can give the final approval)
+
+Open a requisition to see the steps, who approved each one and their notes. An approver opens the **Needs my approval** tab, reads the request, and presses **Approve** or **Reject**. A rejection needs a reason and ends the requisition. You cannot approve your own request, and a step cannot be skipped. A General Manager's own requisition starts at Finance. The person who raised a requisition can **Cancel** it until it is approved or rejected. Requisitions need a connection to the server.
 
 ## Module 6: Billing and finance
 

@@ -13,8 +13,8 @@ const issue = (patch: Partial<StockIssue> = {}): StockIssue => ({
 const draft = (patch: any = {}) => ({ date: '2026-03-10', destination: 'Cafe Bar', purpose: 'Beverage production', collectedBy: 'Mpho', notes: '', items: [{ inventoryId: 'INV1', quantity: 2.5 }], ...patch });
 
 test('who may see and issue stock', () => {
-  assert.deepEqual(ALL_ROLES.filter(r => canAccess(r, 'issuing')).sort(), ['Admin', 'Butcher/Cafe', 'Chef/Kitchen', 'Finance', 'General Manager']);
-  assert.deepEqual(ALL_ROLES.filter(canIssueStock).sort(), ['Admin', 'Butcher/Cafe', 'Chef/Kitchen', 'General Manager']);
+  assert.deepEqual(ALL_ROLES.filter(r => canAccess(r, 'issuing')).sort(), ['Accountant', 'Admin', 'Butcher/Cafe', 'Chef/Kitchen', 'Director', 'Finance', 'General Manager']);
+  assert.deepEqual(ALL_ROLES.filter(canIssueStock).sort(), ['Admin', 'Butcher/Cafe', 'Chef/Kitchen', 'Director', 'General Manager']);
   assert.equal(canEditInventory('Cashier'), false);
   assert.equal(canEditInventory('Chef/Kitchen'), true);
 });

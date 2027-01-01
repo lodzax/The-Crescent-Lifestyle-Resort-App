@@ -12,12 +12,12 @@ const make = (patch: Partial<Expense> = {}): Expense => ({
 
 test('only management roles may open the Expenses page', () => {
   const allowed = ALL_ROLES.filter(r => canAccess(r, 'expenses'));
-  assert.deepEqual(allowed.sort(), ['Admin', 'Finance', 'General Manager']);
+  assert.deepEqual(allowed.sort(), ['Accountant', 'Admin', 'Director', 'Finance', 'General Manager']);
   for (const r of ['Receptionist', 'Cashier', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe'] as const) assert.equal(canAccess(r, 'expenses'), false);
 });
 
 test('only Admin and General Manager may delete an expense', () => {
-  assert.deepEqual(ALL_ROLES.filter(canDeleteExpense).sort(), ['Admin', 'General Manager']);
+  assert.deepEqual(ALL_ROLES.filter(canDeleteExpense).sort(), ['Admin', 'Director', 'General Manager']);
 });
 
 test('a valid expense passes and bad ones are explained', () => {

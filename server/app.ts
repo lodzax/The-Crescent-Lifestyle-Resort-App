@@ -13,6 +13,7 @@ import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
 import { discountSaved, staffDiscountProblem } from '../src/staffDiscount';
 import { drinksPriceProblem } from '../src/drinksMarkup';
+import { Requisition, RequisitionStep, afterApproval, canCancel, canDecide, canSee, firstStatus, requisitionProblem, stageOf, totalOf } from '../src/requisitions';
 import { COUNT_LOCATIONS, canCountStock, countProblem, gram } from '../src/stockCounts';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
 import { AccountPayment, BillingInvoice, CustomerAccount, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockCount, StockCountLocation, StockIssue, Supplier } from '../src/types';
@@ -682,6 +683,7 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   if (collection === 'suppliers') await checkSupplierChange(c, user, type, op);
   if (collection === 'customerAccounts') await checkAccountChange(c, user, type, op);
   if (collection === 'accountPayments') await checkAccountPayment(c, user, type, op);
+  if (collection === 'requisitions') throw new HttpError(403, 'Requisitions are submitted and approved from the Requisitions page.');
   if (collection === 'stockCounts' && type !== 'insert') throw new HttpError(403, 'A stock count is history and cannot be changed.');
   if (collection === 'stockIssues' && !canIssueStock(user.role)) throw new HttpError(403, 'Your role cannot issue stock.');
   if (collection === 'inventory' && type !== 'delete') checkInventoryFields(op.data);
@@ -1068,6 +1070,70 @@ export function createApp(pool: Pool, staticDir: string) {
     await write(pool, c => returnSale(c, req.user, req.params.id, req.body));
   }));
 
+  // ---- Requisitions: General Manager, then Finance, then an Accountant or a Director ----
+  const lockRequisition = async (c: PoolConnection, id: string) => {
+    const [rows] = await c.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'requisitions' AND id = ? FOR UPDATE", [id]);
+    if (!rows[0]) throw new HttpError(404, 'That requisition no longer exists.');
+    return JSON.parse(rows[0].data) as Requisition;
+  };
+  const saveRequisition = async (c: PoolConnection, r: Requisition) => {
+    await c.query("UPDATE records SET data = ?, version = version + 1 WHERE collection = 'requisitions' AND id = ?", [JSON.stringify(r), r.id]);
+  };
+
+  app.post('/api/requisitions', auth, route(async req => {
+    const u = (req as Req).user!;
+    const b = req.body || {};
+    const problem = requisitionProblem(b);
+    if (problem) throw new HttpError(400, problem);
+    const now = new Date().toISOString();
+    const items = b.items.map((l: any) => ({ description: l.description.trim(), quantity: l.quantity, unit: l.unit.trim(), unitCostUSD: l.unitCostUSD }));
+    const status = firstStatus(u.role);
+    const steps: RequisitionStep[] = status === 'Awaiting Finance'
+      ? [{ stage: 'gm', decision: 'Not needed', byId: u.id, byName: u.name, byRole: u.role, note: 'Raised by the General Manager', at: now }] : [];
+    await write(pool, async c => {
+      const doc: Requisition = {
+        id: typeof b.id === 'string' && b.id && b.id.length <= 64 ? b.id : newId('RQ'),
+        number: await nextCounted(c, 'requisitionSeq', 'REQ-'), title: b.title.trim(), department: b.department.trim(), neededBy: b.neededBy, priority: b.priority,
+        justification: b.justification.trim(), items, totalUSD: totalOf(items), requestedBy: { id: u.id, name: u.name, role: u.role }, createdAt: now, status, steps, updatedAt: now,
+      };
+      try { await insertRecord(c, 'requisitions', doc); } catch (e: any) { if (e.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'That requisition was already submitted.'); throw e; }
+      await audit(c, u, 'Submit Requisition', `${doc.number} "${doc.title}" for ${doc.department}: USD ${doc.totalUSD.toFixed(2)}, ${doc.priority}; now ${doc.status.toLowerCase()}`, 'Procurement');
+    });
+  }));
+
+  app.post('/api/requisitions/:id/decision', auth, route(async req => {
+    const u = (req as Req).user!;
+    const decision = req.body?.decision;
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (decision !== 'approve' && decision !== 'reject') throw new HttpError(400, 'Choose Approve or Reject.');
+    if (note.length > 500) throw new HttpError(400, 'The note is too long.');
+    if (decision === 'reject' && !note) throw new HttpError(400, 'Say why the requisition is rejected.');
+    await write(pool, async c => {
+      const r = await lockRequisition(c, req.params.id);
+      // A screen that is behind must not decide a step that has already moved on
+      if (req.body?.status && req.body.status !== r.status) throw new HttpError(409, `This requisition is now "${r.status}". Refresh and look again.`);
+      const stage = stageOf(r.status);
+      if (!stage) throw new HttpError(409, `This requisition is already ${r.status.toLowerCase()}.`);
+      if (r.requestedBy.id === u.id) throw new HttpError(403, 'You cannot approve your own requisition. Another person must.');
+      if (!canDecide(u, r)) throw new HttpError(403, `This step is for the ${stage.label}.`);
+      const now = new Date().toISOString();
+      const step: RequisitionStep = { stage: stage.stage, decision: decision === 'approve' ? 'Approved' : 'Rejected', byId: u.id, byName: u.name, byRole: u.role, note, at: now };
+      const next: Requisition = { ...r, steps: [...r.steps, step], status: decision === 'approve' ? afterApproval(r.status) : 'Rejected', updatedAt: now };
+      await saveRequisition(c, next);
+      await audit(c, u, decision === 'approve' ? 'Approve Requisition' : 'Reject Requisition', `${r.number} "${r.title}" (USD ${r.totalUSD.toFixed(2)}) ${decision === 'approve' ? 'approved' : 'rejected'} as ${stage.label}${note ? `: ${note}` : ''}; now ${next.status.toLowerCase()}`, 'Procurement');
+    });
+  }));
+
+  app.post('/api/requisitions/:id/cancel', auth, route(async req => {
+    const u = (req as Req).user!;
+    await write(pool, async c => {
+      const r = await lockRequisition(c, req.params.id);
+      if (!canCancel(u, r)) throw new HttpError(403, r.status === 'Approved' || r.status === 'Rejected' || r.status === 'Cancelled' ? `This requisition is already ${r.status.toLowerCase()}.` : 'Only the person who raised a requisition can cancel it.');
+      await saveRequisition(c, { ...r, status: 'Cancelled', updatedAt: new Date().toISOString() });
+      await audit(c, u, 'Cancel Requisition', `${r.number} "${r.title}" cancelled by ${u.name}`, 'Procurement');
+    });
+  }));
+
   // ---- Shared data ----
   app.get('/api/state', auth, route(async req => {
     const c = await pool.getConnection();
@@ -1091,6 +1157,7 @@ export function createApp(pool: Pool, staticDir: string) {
         // Only managers see everyone's audit trail; others see their own activity
         if (r.collection === 'audits' && !canAccess(req.user.role, 'auditlogs') && doc.userId !== req.user.id) continue;
         if (r.collection === 'expenses' && !canAccess(req.user.role, 'expenses')) continue;
+        if (r.collection === 'requisitions' && !canSee(req.user, doc)) continue;
         if (r.collection === 'suppliers' && !canAccess(req.user.role, 'suppliers')) continue;
         if (r.collection === 'accountPayments' && !canAccess(req.user.role, 'accounts')) continue;
         // The tills need only the names to charge; contact details, credit limits and notes stay with management
