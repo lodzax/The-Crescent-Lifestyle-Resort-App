@@ -31,6 +31,8 @@ const ROLE_STYLE: Record<string, { pill: string; avatar: string }> = {
   'Butcher/Cafe': { pill: 'bg-amber-100 text-amber-700 border-amber-200', avatar: 'from-amber-400 to-orange-500' },
   Director: { pill: 'bg-rose-100 text-rose-700 border-rose-200', avatar: 'from-rose-500 to-pink-600' },
   Accountant: { pill: 'bg-teal-100 text-teal-700 border-teal-200', avatar: 'from-teal-500 to-cyan-600' },
+  Treasurer: { pill: 'bg-lime-100 text-lime-800 border-lime-200', avatar: 'from-lime-500 to-green-600' },
+  'Finance Manager': { pill: 'bg-green-100 text-green-800 border-green-200', avatar: 'from-green-500 to-emerald-700' },
   Finance: { pill: 'bg-emerald-100 text-emerald-700 border-emerald-200', avatar: 'from-emerald-500 to-teal-600' },
 };
 

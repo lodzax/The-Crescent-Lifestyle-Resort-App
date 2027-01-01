@@ -12,7 +12,7 @@ const make = (patch: Partial<Expense> = {}): Expense => ({
 
 test('only management roles may open the Expenses page', () => {
   const allowed = ALL_ROLES.filter(r => canAccess(r, 'expenses'));
-  assert.deepEqual(allowed.sort(), ['Accountant', 'Admin', 'Director', 'Finance', 'General Manager']);
+  assert.deepEqual(allowed.sort(), ['Accountant', 'Admin', 'Director', 'Finance', 'Finance Manager', 'General Manager', 'Treasurer']);
   for (const r of ['Receptionist', 'Cashier', 'Chef/Kitchen', 'Butler/Events', 'Butcher/Cafe'] as const) assert.equal(canAccess(r, 'expenses'), false);
 });
 

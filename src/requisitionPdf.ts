@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { CompanySettings, companyLines } from './company';
 import { LOGO_ASPECT, LOGO_BW } from './logo';
-import { Requisition, STAGES, lineTotal } from './requisitions';
+import { Requisition, STAGES, decisionAt, lineTotal } from './requisitions';
 
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -62,7 +62,7 @@ export async function buildRequisitionPdf(r: Requisition, company: CompanySettin
   doc.text('Scan a code with a phone to check the signature against the Crescent system. A valid code shows who approved, as what, and when.', left, y); doc.setTextColor(0); y += 7;
   const qr = 30;
   for (const s of STAGES) {
-    const step = r.steps.find(x => x.stage === s.stage && (x.decision === 'Approved' || x.decision === 'Not needed'));
+    const step = decisionAt(r, s.stage);
     room(qr + 10);
     doc.setDrawColor(200); doc.rect(left, y, right - left, qr + 4);
     line(`${STAGES.indexOf(s) + 1}. ${s.label}`, left + 3, { size: 10, bold: true });
@@ -77,6 +77,21 @@ export async function buildRequisitionPdf(r: Requisition, company: CompanySettin
       doc.setFont('helvetica', 'normal').setFontSize(9).text(`Not needed: ${step.note}`, left + 3, y + 11);
     }
     y += qr + 8;
+  }
+  // Payment and accounting for it, once they have happened
+  const recordBlock = (title: string, rows: string[]) => {
+    room(8 + rows.length * 5);
+    line(title, left, { size: 11, bold: true }); y += 6;
+    for (const row of rows) for (const part of doc.setFontSize(9).splitTextToSize(row, 180) as string[]) { line(part, left, { size: 9 }); y += 4.7; }
+    y += 4;
+  };
+  if (r.disbursement) {
+    const d = r.disbursement;
+    recordBlock('Disbursement', [`USD ${money(d.amountUSD)} paid to ${r.requestedBy.name} by ${d.method}${d.reference ? `, reference ${d.reference}` : ''}, on ${d.date}.`, `Recorded by ${d.byName} (${d.byRole}) on ${when(d.at)}.${d.note ? ` ${d.note}` : ''}`]);
+  }
+  if (r.acquittal) {
+    const a = r.acquittal;
+    recordBlock('Acquittal', [`USD ${money(a.spentUSD)} spent and USD ${money(a.returnedUSD)} returned.${a.receipts ? ` Receipts: ${a.receipts}.` : ''}`, `Recorded by ${a.byName} (${a.byRole}) on ${when(a.at)}.${a.note ? ` ${a.note}` : ''}`]);
   }
   const pages = doc.getNumberOfPages();
   for (let p = 1; p <= pages; p++) { doc.setPage(p); doc.setFontSize(8).setTextColor(120).text(`${r.number} - page ${p} of ${pages}`, 105, 290, { align: 'center' }); }

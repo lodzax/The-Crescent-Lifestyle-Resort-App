@@ -11,7 +11,7 @@ export const isCountLocation = (v: unknown): v is StockCountLocation => typeof v
 
 // Kitchen staff count the Kitchen; whoever runs a till counts that terminal's stock. Finance only reads the counts.
 export const canCountStock = (role: OperationalRole, location: StockCountLocation): boolean =>
-  role !== 'Finance' && role !== 'Accountant' && canAccess(role, location === 'Kitchen' ? 'kitchen' : 'pos');
+  role !== 'Finance' && role !== 'Accountant' && role !== 'Treasurer' && role !== 'Finance Manager' && canAccess(role, location === 'Kitchen' ? 'kitchen' : 'pos');
 
 export const stockFor = (location: StockCountLocation, inventory: InventoryItem[]) =>
   inventory.filter(i => i.department === COUNT_LOCATIONS[location].department).sort((a, b) => a.name.localeCompare(b.name));

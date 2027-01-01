@@ -13,7 +13,7 @@ import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
 import { discountSaved, staffDiscountProblem } from '../src/staffDiscount';
 import { drinksPriceProblem } from '../src/drinksMarkup';
-import { Requisition, RequisitionStage, RequisitionStep, STAGES, afterApproval, canCancel, canClarify, canDecide, canFlag, canSee, firstStatus, requisitionProblem, stageOf, statusOfStage, totalOf } from '../src/requisitions';
+import { Requisition, RequisitionStage, RequisitionStep, STAGES, acquittalProblem, afterApproval, canAcquit, canCancel, canClarify, canDecide, canDisburse, canEdit, canFlag, canSee, changedFields, disbursementProblem, firstStatus, hasApproval, requisitionProblem, stageOf, statusOfStage, totalOf } from '../src/requisitions';
 import { COUNT_LOCATIONS, canCountStock, countProblem, gram } from '../src/stockCounts';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
 import { AccountPayment, BillingInvoice, CustomerAccount, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockCount, StockCountLocation, StockIssue, Supplier } from '../src/types';
@@ -1169,20 +1169,98 @@ export function createApp(pool: Pool, staticDir: string) {
     });
   }));
 
-  // The requester answers the flag; it goes back to the step that asked, which then approves or rejects
+  const cleanItems = (b: any) => b.items.map((l: any) => ({ description: l.description.trim(), quantity: l.quantity, unit: l.unit.trim(), unitCostUSD: l.unitCostUSD }));
+  const withDetails = (r: Requisition, b: any): Requisition => ({
+    ...r, title: b.title.trim(), department: b.department.trim(), neededBy: b.neededBy, priority: b.priority, justification: b.justification.trim(),
+    items: cleanItems(b), totalUSD: totalOf(cleanItems(b)),
+  });
+
+  // The requester changes a requisition that no approver has approved yet
+  app.post('/api/requisitions/:id/update', auth, route(async req => {
+    const u = (req as Req).user!;
+    const problem = requisitionProblem(req.body);
+    if (problem) throw new HttpError(400, problem);
+    await write(pool, async c => {
+      const r = await lockRequisition(c, req.params.id);
+      if (r.requestedBy.id !== u.id) throw new HttpError(403, 'Only the person who raised the requisition can change it.');
+      if (!canEdit(u, r)) throw new HttpError(409, hasApproval(r) ? 'An approver has already approved it, so it can only be changed if it is flagged.' : `This requisition is ${r.status.toLowerCase()} and can no longer be changed.`);
+      const changes = changedFields(r, req.body);
+      if (!changes.length) throw new HttpError(400, 'Nothing was changed.');
+      const now = new Date().toISOString();
+      const next = withDetails(r, req.body);
+      const step: RequisitionStep = { stage: stageOf(r.status)!.stage, decision: 'Edited', byId: u.id, byName: u.name, byRole: u.role, note: `Changed ${changes.join(', ')}`, at: now };
+      await saveRequisition(c, { ...next, steps: [...r.steps, step], updatedAt: now });
+      await audit(c, u, 'Edit Requisition', `${r.number} "${next.title}" changed by ${u.name} before approval: ${changes.join(', ')} (USD ${r.totalUSD.toFixed(2)} to ${next.totalUSD.toFixed(2)})`, 'Procurement');
+    });
+  }));
+
+  // The requester answers the flag, and may change the requisition with the answer. A change voids the approvals given so far,
+  // because those approvers approved something else; it then starts again from the first approver. Otherwise it goes back
+  // to the step that asked, which approves or rejects.
   app.post('/api/requisitions/:id/clarify', auth, route(async req => {
     const u = (req as Req).user!;
     const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
     if (!note) throw new HttpError(400, 'Write your answer.');
     if (note.length > 500) throw new HttpError(400, 'The answer is too long.');
+    const edits = req.body?.details;
+    if (edits) { const problem = requisitionProblem(edits); if (problem) throw new HttpError(400, problem); }
     await write(pool, async c => {
-      const r = await lockRequisition(c, req.params.id);
+      let r = await lockRequisition(c, req.params.id);
       if (r.status !== 'Flagged for clarification' || !r.flaggedAt) throw new HttpError(409, 'This requisition is not waiting for an answer.');
       if (!canClarify(u, r)) throw new HttpError(403, 'Only the person who raised the requisition can answer.');
+      const asked = r.flaggedAt;
       const now = new Date().toISOString();
-      const step: RequisitionStep = { stage: r.flaggedAt, decision: 'Clarified', byId: u.id, byName: u.name, byRole: u.role, note, at: now };
-      await saveRequisition(c, { ...r, steps: [...r.steps, step], status: statusOfStage(r.flaggedAt), flaggedAt: undefined, updatedAt: now });
-      await audit(c, u, 'Clarify Requisition', `${r.number} "${r.title}" answered by ${u.name}; back with the ${STAGES.find(x => x.stage === r.flaggedAt)!.label}: ${note}`, 'Procurement');
+      const steps: RequisitionStep[] = [...r.steps];
+      const changes = edits ? changedFields(r, edits) : [];
+      let status = statusOfStage(asked);
+      let restarted = false;
+      if (changes.length) {
+        r = withDetails(r, edits);
+        steps.push({ stage: asked, decision: 'Edited', byId: u.id, byName: u.name, byRole: u.role, note: `Changed ${changes.join(', ')}`, at: now });
+        if (hasApproval({ steps })) {
+          for (let i = 0; i < steps.length; i++) if (steps[i].decision === 'Approved' && !steps[i].voided) steps[i] = { ...steps[i], voided: true };
+          status = firstStatus(r.requestedBy.role); restarted = true;
+        }
+      }
+      steps.push({ stage: asked, decision: 'Clarified', byId: u.id, byName: u.name, byRole: u.role, note, at: now });
+      await saveRequisition(c, { ...r, steps, status, flaggedAt: undefined, updatedAt: now });
+      await audit(c, u, 'Clarify Requisition', `${r.number} "${r.title}" answered by ${u.name}${changes.length ? ` with changes to ${changes.join(', ')}` : ''}; ${restarted ? 'earlier approvals voided, back to the start' : `back with the ${STAGES.find(x => x.stage === asked)!.label}`}: ${note}`, 'Procurement');
+    });
+  }));
+
+  // Paying out an approved requisition: the Treasurer or Finance Manager records what was paid, how, and the reference
+  app.post('/api/requisitions/:id/disburse', auth, route(async req => {
+    const u = (req as Req).user!;
+    await write(pool, async c => {
+      const r = await lockRequisition(c, req.params.id);
+      if (r.status !== 'Approved') throw new HttpError(409, r.status === 'Disbursed' || r.status === 'Acquitted' ? 'This requisition has already been paid out.' : 'Only an approved requisition can be paid out.');
+      if (r.requestedBy.id === u.id) throw new HttpError(403, 'You cannot pay out your own requisition. Another person must.');
+      if (!canDisburse(u, r)) throw new HttpError(403, 'Only the Treasurer or the Finance Manager can pay out a requisition.');
+      const b = req.body || {};
+      const problem = disbursementProblem(b, r.totalUSD);
+      if (problem) throw new HttpError(400, problem);
+      const now = new Date().toISOString();
+      const disbursement = { amountUSD: b.amountUSD, method: b.method, reference: (b.reference || '').trim(), date: b.date, note: (b.note || '').trim(), byId: u.id, byName: u.name, byRole: u.role, at: now };
+      await saveRequisition(c, { ...r, disbursement, status: 'Disbursed', updatedAt: now });
+      await audit(c, u, 'Disburse Requisition', `${r.number} "${r.title}": USD ${disbursement.amountUSD.toFixed(2)} of the approved ${r.totalUSD.toFixed(2)} paid to ${r.requestedBy.name} by ${disbursement.method}${disbursement.reference ? ` (${disbursement.reference})` : ''} on ${disbursement.date}`, 'Procurement');
+    });
+  }));
+
+  // Accounting for it: what was spent (with the receipts) and what was returned must add up to what was paid out
+  app.post('/api/requisitions/:id/acquit', auth, route(async req => {
+    const u = (req as Req).user!;
+    await write(pool, async c => {
+      const r = await lockRequisition(c, req.params.id);
+      if (r.status !== 'Disbursed' || !r.disbursement) throw new HttpError(409, r.status === 'Acquitted' ? 'This requisition has already been acquitted.' : 'Only a requisition that has been paid out can be acquitted.');
+      if (r.requestedBy.id === u.id) throw new HttpError(403, 'You cannot acquit your own requisition. Another person must.');
+      if (!canAcquit(u, r)) throw new HttpError(403, 'Only the Treasurer or the Finance Manager can acquit a requisition.');
+      const b = req.body || {};
+      const problem = acquittalProblem(b, r.disbursement.amountUSD);
+      if (problem) throw new HttpError(400, problem);
+      const now = new Date().toISOString();
+      const acquittal = { spentUSD: b.spentUSD, returnedUSD: b.returnedUSD, receipts: (b.receipts || '').trim(), note: (b.note || '').trim(), byId: u.id, byName: u.name, byRole: u.role, at: now };
+      await saveRequisition(c, { ...r, acquittal, status: 'Acquitted', updatedAt: now });
+      await audit(c, u, 'Acquit Requisition', `${r.number} "${r.title}": USD ${acquittal.spentUSD.toFixed(2)} spent, USD ${acquittal.returnedUSD.toFixed(2)} returned, of USD ${r.disbursement.amountUSD.toFixed(2)} paid out${acquittal.receipts ? `; receipts: ${acquittal.receipts}` : ''}`, 'Procurement');
     });
   }));
 
@@ -1359,12 +1437,16 @@ export function createApp(pool: Pool, staticDir: string) {
     const { id, stage, code } = req.params;
     const [rows] = await pool.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'requisitions' AND id = ?", [id]);
     const r = rows[0] ? (JSON.parse(rows[0].data) as Requisition) : null;
-    const step = r?.steps.find(x => x.stage === stage && x.decision === 'Approved' && x.signature);
-    const expected = r && step ? signatureFor(await signingKey(pool), r, step.stage, step.byId, step.at) : '';
-    const ok = !!r && !!step && code.length === expected.length && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(expected)) && step.signature === expected;
-    res.status(ok ? 200 : 404).type('html').send(ok && r && step
-      ? verifyPage(true, `<p style="margin:.25rem 0">Requisition <b>${esc(r.number)}</b>, USD ${esc(r.totalUSD.toFixed(2))}</p><p style="margin:.25rem 0">Approved as <b>${esc(STAGES.find(x => x.stage === step.stage)!.label)}</b> by <b>${esc(step.byName)}</b> (${esc(step.byRole)})</p><p style="margin:.25rem 0">on ${esc(new Date(step.at).toUTCString())}</p><p style="margin:.25rem 0;font-size:.8rem;color:#64748b">Requisition status now: ${esc(r.status)}. Signature ${esc(step.signature)}</p>`)
-      : verifyPage(false, '<p>This code does not match any approval on record. Do not rely on the document it came from.</p>'));
+    const same = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+    // An approval given before the requester changed the requisition is still genuine, but it no longer stands
+    const step = r?.steps.find(x => x.stage === stage && x.decision === 'Approved' && !!x.signature && same(x.signature, code));
+    const expected = r && step && !step.voided ? signatureFor(await signingKey(pool), r, step.stage, step.byId, step.at) : '';
+    const ok = !!r && !!step && (!!step.voided || same(code, expected));
+    const who = step ? `Approved as <b>${esc(STAGES.find(x => x.stage === step.stage)!.label)}</b> by <b>${esc(step.byName)}</b> (${esc(step.byRole)})</p><p style="margin:.25rem 0">on ${esc(new Date(step.at).toUTCString())}` : '';
+    if (!ok || !r || !step) { res.status(404).type('html').send(verifyPage(false, '<p>This code does not match any approval on record. Do not rely on the document it came from.</p>')); return; }
+    res.status(200).type('html').send(step.voided
+      ? verifyPage(false, `<p style="margin:.25rem 0"><b>Superseded.</b> The signature is genuine, but the requisition ${esc(r.number)} was changed afterwards and this approval no longer stands.</p><p style="margin:.25rem 0">${who}</p>`)
+      : verifyPage(true, `<p style="margin:.25rem 0">Requisition <b>${esc(r.number)}</b>, USD ${esc(r.totalUSD.toFixed(2))}</p><p style="margin:.25rem 0">${who}</p><p style="margin:.25rem 0;font-size:.8rem;color:#64748b">Requisition status now: ${esc(r.status)}. Signature ${esc(step.signature!)}</p>`));
   }));
 
   app.use(express.static(staticDir));

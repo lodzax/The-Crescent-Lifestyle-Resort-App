@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.9.1.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.10.0.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -69,34 +69,34 @@ action is logged against the person who is signed in.
 
 Each role sees only its own pages in the left-hand menu. ✓ means the role can open the page.
 
-A **Director** has the same access and powers as a General Manager (including approving a staff discount). An **Accountant** has the same access as Finance. Only an Admin can give someone a role, under **User Management**.
+A **Director** has the same access and powers as a General Manager (including approving a staff discount). An **Accountant**, a **Treasurer** and a **Finance Manager** have the same access as Finance. The Treasurer and the Finance Manager also pay out and account for approved requisitions (see Requisitions). Only an Admin can give someone a role, under **User Management**.
 
-| Page | Admin | General Manager | Director | Receptionist | Cashier | Chef/Kitchen | Butler/Events | Butcher/Cafe | Finance | Accountant |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Bookings | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | |
-| Guest Ledger | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
-| Point of Sale | ✓ | ✓ | ✓ | ✓ ¹ | ✓ ¹ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Sales (void and return) | ✓ | ✓ | ✓ | | | | | | | |
-| Transactions | ✓ | ✓ | ✓ | | | | | | | |
-| Z-Reports | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
-| Kitchen | ✓ | ✓ | ✓ | | | ✓ | | | | |
-| Inventory | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ |
-| Goods Receiving | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ |
-| Stock Issuing ⁴ | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ |
-| Suppliers ⁵ | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ |
-| Requisitions ⁷ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Staff Roster | ✓ | ✓ ² | ✓ ² | ✓ | | | | | ✓ | ✓ |
-| Billing | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
-| Quotations | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
-| Analytics | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
-| Reports | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
-| Expenses ³ | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
-| Customer Accounts ⁶ | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ |
-| Audit Logs | ✓ | ✓ | ✓ | | | | | | | |
-| Training Guide | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| User Management | ✓ | | | | | | | | | |
-| Settings | ✓ | | | | | | | | | |
+| Page | Admin | General Manager | Director | Receptionist | Cashier | Chef/Kitchen | Butler/Events | Butcher/Cafe | Finance | Accountant | Treasurer | Finance Manager |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Bookings | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | | | |
+| Guest Ledger | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ | ✓ | ✓ |
+| Point of Sale | ✓ | ✓ | ✓ | ✓ ¹ | ✓ ¹ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Sales (void and return) | ✓ | ✓ | ✓ | | | | | | | | | |
+| Transactions | ✓ | ✓ | ✓ | | | | | | | | | |
+| Z-Reports | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ | ✓ | ✓ |
+| Kitchen | ✓ | ✓ | ✓ | | | ✓ | | | | | | |
+| Inventory | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Goods Receiving | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Stock Issuing ⁴ | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Suppliers ⁵ | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Requisitions ⁷ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Staff Roster | ✓ | ✓ ² | ✓ ² | ✓ | | | | | ✓ | ✓ | ✓ | ✓ |
+| Billing | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ | ✓ | ✓ |
+| Quotations | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ | ✓ | ✓ |
+| Analytics | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ | ✓ | ✓ |
+| Reports | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ | ✓ | ✓ |
+| Expenses ³ | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ | ✓ | ✓ |
+| Customer Accounts ⁶ | ✓ | ✓ | ✓ | | | | | | ✓ | ✓ | ✓ | ✓ |
+| Audit Logs | ✓ | ✓ | ✓ | | | | | | | | | |
+| Training Guide | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| User Management | ✓ | | | | | | | | | | | |
+| Settings | ✓ | | | | | | | | | | | |
 
 ¹ Cashiers and Receptionists can only use the POS terminals an administrator has ticked for them.
 ² Only Admins, General Managers and Directors can log shifts and enter hours worked; the others can only view the roster.
@@ -104,7 +104,7 @@ A **Director** has the same access and powers as a General Manager (including ap
 ⁴ Finance can see what was issued; Admin, General Manager, Chef/Kitchen and Butcher/Cafe can also issue stock and close issues.
 ⁵ Admin, General Manager and Finance keep the register; Chef/Kitchen and Butcher/Cafe can look suppliers up. Only Admins and General Managers can delete a supplier.
 ⁶ Admin, General Manager and Finance open accounts and record payments; only Admins and General Managers can delete an account (one with no activity) or a payment. Any till can charge to an account.
-⁷ Everyone can raise a requisition and sees their own. The General Manager, Finance, Accountant, Director and Admin see all of them, but only the role whose turn it is can approve.
+⁷ Everyone can raise a requisition and sees their own. The General Manager, Finance, Accountant, Director, Treasurer, Finance Manager and Admin see all of them, but only the role whose turn it is can approve.
 
 Other rules worth telling trainees early:
 
@@ -714,7 +714,16 @@ Open a requisition to see the steps, who approved each one and their notes. An a
 - **Flag for clarification** asks the person who raised the requisition a question (you must write it). The requisition stops until they answer. The requester sees it under **Needs my action**, types an answer and presses **Send answer**. It then goes back to the approver who asked, who approves (and it moves on to the next approver) or rejects.
 - **Reject** needs a reason and ends the requisition.
 
-You cannot approve, flag or reject your own request, and a step cannot be skipped. A General Manager's own requisition starts at Finance. The person who raised a requisition can **Cancel** it until it is approved or rejected. Once all three steps have approved it, press **Download PDF** to get the requisition with every approval and its QR code signature. Requisitions need a connection to the server.
+You cannot approve, flag or reject your own request, and a step cannot be skipped. A General Manager's own requisition starts at Finance.
+
+**Changing a requisition.** The person who raised it can press **Edit this requisition** until the first approver has approved it. Once an approver has signed, it is locked, except when it is flagged: then the requester presses **Change the requisition and answer**, edits it and sends the answer together. A change cancels the approvals already given (their QR codes then show **Superseded**) and the requisition starts again with the first approver, because they approved something different. Answering without changing anything keeps the approvals.
+
+**Paying out and accounting for it.** After the last approval a requisition shows **Approved**. The **Treasurer** or the **Finance Manager** (never the person who raised it) then:
+
+1. Presses **Record disbursement** under **Needs my action**: the amount paid (no more than approved), the method, the reference (transfer, cheque or mobile payment number; not needed for cash) and the date. The requisition becomes **Disbursed**.
+2. Once the money has been used, presses **Record acquittal**: the amount **spent** (with the receipts or invoices that support it) and the amount **returned**. Spent plus returned must equal what was paid out. The requisition becomes **Acquitted** and is closed.
+
+Every step is audited. An approved requisition can be downloaded as a PDF at any point; once paid out or acquitted, the PDF also shows the disbursement and the acquittal. The requisition's progress (three approvals, disbursement, acquittal) is shown at the top of each requisition. Managers also see a **Requisitions** section on the Dashboard: what needs their action, what is in approval, what is approved and waiting to be paid out, what has been paid out and still needs acquitting, and what has been acquitted. Requisitions need a connection to the server.
 
 ## Module 6: Billing and finance
 

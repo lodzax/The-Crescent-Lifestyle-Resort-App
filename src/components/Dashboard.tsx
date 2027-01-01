@@ -30,6 +30,7 @@ import ArrivalMap from './ArrivalMap';
 import { TERMINALS, localDay, terminalOf } from '../sales';
 import { cents } from '../saleMoney';
 import { today } from '../quotationMoney';
+import { Requisition, canSeeAll, requisitionSummary } from '../requisitions';
 
 interface DashboardProps {
   bookings: GuestBooking[];
@@ -37,6 +38,8 @@ interface DashboardProps {
   orders: POSOrder[];
   invoices: BillingInvoice[];
   role: OperationalRole;
+  userId: string;
+  requisitions: Requisition[];
   isOffline: boolean;
   onNavigate: (tab: string) => void;
   canNavigate: (tab: string) => boolean;
@@ -49,6 +52,8 @@ export default function Dashboard({
   orders, 
   invoices, 
   role, 
+  userId,
+  requisitions,
   isOffline, 
   onNavigate: navigate,
   canNavigate,
@@ -251,6 +256,50 @@ export default function Dashboard({
           </div>
         </section>
       )}
+
+
+      {canSeeAll(role) && (() => {
+        const sum = requisitionSummary(requisitions, { id: userId, role });
+        const usd = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const cards: { id: string; title: string; value: string; sub: string; tone: string }[] = [
+          { id: 'needs-me', title: 'Needs my action', value: String(sum.needsMe.length), sub: sum.needsMe.length ? 'Open Requisitions to act' : 'Nothing waiting for you', tone: sum.needsMe.length ? 'border-l-amber-500' : 'border-l-slate-200' },
+          { id: 'in-approval', title: 'In approval', value: String(sum.inApproval.count), sub: `${usd(sum.inApproval.totalUSD)}${sum.flagged ? ` · ${sum.flagged} flagged` : ''}`, tone: 'border-l-sky-500' },
+          { id: 'to-disburse', title: 'Approved, to be paid out', value: String(sum.awaitingDisbursement.count), sub: usd(sum.awaitingDisbursement.totalUSD), tone: 'border-l-emerald-500' },
+          { id: 'to-acquit', title: 'Paid out, to be acquitted', value: String(sum.awaitingAcquittal.count), sub: `${usd(sum.awaitingAcquittal.outstandingUSD)} to account for`, tone: 'border-l-teal-500' },
+          { id: 'acquitted', title: 'Acquitted', value: String(sum.acquitted.count), sub: `${usd(sum.acquitted.spentUSD)} spent · ${usd(sum.acquitted.returnedUSD)} returned`, tone: 'border-l-slate-700' },
+        ];
+        const recent = [...requisitions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 5);
+        return (
+          <section aria-label="Requisitions" className="space-y-2" id="requisitions-summary">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">Requisitions</h3>
+              {canNavigate('requisitions') && <button type="button" onClick={() => onNavigate('requisitions')} className="text-xs text-indigo-600 hover:text-indigo-700 hover:underline font-semibold cursor-pointer">Open Requisitions →</button>}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {cards.map(c => (
+                <div key={c.id} data-testid={`requisitions-${c.id}`} onClick={() => onNavigate('requisitions')} className={`${canNavigate('requisitions') ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-md' : ''} bg-white border border-slate-200/70 border-l-4 ${c.tone} rounded-xl p-3 shadow-sm transition-all`}>
+                  <p className="text-[11px] font-semibold text-slate-500">{c.title}</p>
+                  <p className="text-lg font-bold text-slate-900 mt-0.5">{c.value}</p>
+                  <p className="text-[11px] text-slate-400">{c.sub}</p>
+                </div>
+              ))}
+            </div>
+            {recent.length > 0 && (
+              <ul className="bg-white border border-slate-200/70 rounded-xl divide-y divide-slate-100 text-xs" aria-label="Latest requisitions">
+                {recent.map(r => (
+                  <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                    <span className="font-mono font-bold text-slate-500">{r.number}</span>
+                    <span className="font-semibold text-slate-800 flex-1 min-w-[8rem] truncate">{r.title}</span>
+                    <span className="text-slate-500">{r.requestedBy.name}</span>
+                    <span className="font-bold text-slate-800">{usd(r.totalUSD)}</span>
+                    <span className="font-semibold text-slate-600">{r.status}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Main Grid: Live Events & Urgent Tasks vs Quick Room Occupancy Map */}
       <div className="grid grid-cols-1 gap-4">

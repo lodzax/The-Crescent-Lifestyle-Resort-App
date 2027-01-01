@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ClipboardCheck, Plus, Trash2, CheckCircle2, XCircle, Ban, Send, ChevronDown, ChevronUp, Flag, Download, ShieldCheck } from 'lucide-react';
+import { ClipboardCheck, Plus, Trash2, CheckCircle2, XCircle, Ban, Send, ChevronDown, ChevronUp, Flag, Download, ShieldCheck, Pencil, Banknote, FileCheck2 } from 'lucide-react';
 import { OperationalRole } from '../types';
 import { CompanySettings } from '../company';
 import { buildRequisitionPdf, qrDataUrl, verifyUrl } from '../requisitionPdf';
 import { EXPENSE_DEPARTMENTS } from '../expenses';
 import { formatAmount } from '../invoiceMoney';
 import { today } from '../quotationMoney';
-import { REQUISITION_PRIORITIES, REQUISITION_UNITS, Requisition, RequisitionStatus, STAGES, canCancel, canClarify, canDecide, canFlag, decisionAt, isOpen, lineTotal, requisitionProblem, totalOf, canSeeAll } from '../requisitions';
+import { DISBURSEMENT_METHODS, REQUISITION_PRIORITIES, REQUISITION_UNITS, Requisition, RequisitionStatus, STAGES, acquittalProblem, canAcquit, canCancel, canClarify, canDecide, canDisburse, canEdit, changedFields, decisionAt, disbursementProblem, isOpen, lineTotal, requisitionProblem, totalOf, canSeeAll } from '../requisitions';
 import { uid } from '../utils';
 import Pagination, { usePagination } from './Pagination';
 
@@ -18,7 +18,10 @@ interface Props {
   onDecide: (r: Requisition, decision: 'approve' | 'reject', note: string) => Promise<void>;
   onCancel: (r: Requisition) => Promise<void>;
   onFlag: (r: Requisition, note: string) => Promise<void>;
-  onClarify: (r: Requisition, note: string) => Promise<void>;
+  onClarify: (r: Requisition, note: string, details?: object) => Promise<void>;
+  onUpdate: (r: Requisition, details: object) => Promise<void>;
+  onDisburse: (r: Requisition, body: object) => Promise<void>;
+  onAcquit: (r: Requisition, body: object) => Promise<void>;
 }
 
 const usd = (n: number) => formatAmount(n, 'USD');
@@ -31,6 +34,8 @@ const STATUS_STYLE: Record<RequisitionStatus, string> = {
   'Awaiting Accountant or Director': 'bg-indigo-50 text-indigo-700 border-indigo-200',
   'Flagged for clarification': 'bg-orange-50 text-orange-700 border-orange-300',
   Approved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  Disbursed: 'bg-teal-50 text-teal-700 border-teal-200',
+  Acquitted: 'bg-slate-800 text-white border-slate-800',
   Rejected: 'bg-rose-50 text-rose-700 border-rose-200',
   Cancelled: 'bg-slate-100 text-slate-500 border-slate-200',
 };
@@ -58,6 +63,12 @@ function Trail({ r }: { r: Requisition }) {
           </li>
         );
       })}
+      {([['Disbursement', r.disbursement, r.status === 'Approved', r.disbursement && `paid USD ${r.disbursement.amountUSD.toFixed(2)} by ${r.disbursement.byName}`],
+         ['Acquittal', r.acquittal, r.status === 'Disbursed', r.acquittal && `spent USD ${r.acquittal.spentUSD.toFixed(2)}, returned USD ${r.acquittal.returnedUSD.toFixed(2)}`]] as const).map(([name, rec, waiting, text], i) => (
+        <li key={name} className={`px-2.5 py-1.5 rounded-lg border font-semibold ${rec ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : waiting ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-400'}`}>
+          {STAGES.length + i + 1}. {name}<span className="font-normal"> · {text || (waiting ? 'waiting' : 'to come')}</span>
+        </li>
+      ))}
     </ol>
   );
 }
@@ -70,11 +81,77 @@ function SignatureQr({ r, stage, signature }: { r: Requisition; stage: string; s
   return src ? <img src={src} alt={`Signature QR for the ${stage} approval`} className="w-20 h-20 border border-slate-200 rounded" /> : <div className="w-20 h-20 bg-slate-100 rounded" />;
 }
 
-export default function Requisitions({ requisitions, company, user, onSubmit, onDecide, onCancel, onFlag, onClarify }: Props) {
-  const approver = canSeeAll(user.role) && STAGES.some(s => (s.roles as string[]).includes(user.role));
-  const needsMe = (r: Requisition) => canDecide(user, r) || canClarify(user, r);
+const fieldCls = 'w-full text-sm p-2 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-brand-400';
+
+// The Treasurer or Finance Manager records the payment of an approved requisition
+function DisbursePanel({ r, busy, onSubmit }: { r: Requisition; busy: boolean; onSubmit: (body: object) => Promise<boolean> }) {
+  const [amount, setAmount] = useState(String(r.totalUSD));
+  const [method, setMethod] = useState<string>('Bank Transfer');
+  const [reference, setReference] = useState('');
+  const [date, setDate] = useState(today());
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const send = async () => {
+    const body = { amountUSD: Number(amount), method, reference: reference.trim(), date, note: note.trim() };
+    const problem = disbursementProblem(body, r.totalUSD);
+    if (problem) { setError(problem); return; }
+    setError(''); await onSubmit(body);
+  };
+  return (
+    <div role="group" aria-label={`Disburse ${r.number}`} className="rounded-lg bg-teal-50 border border-teal-200 p-3 space-y-2">
+      <p className="text-xs font-bold text-teal-800">Pay out this requisition to {r.requestedBy.name}</p>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+        <label className={label}>Amount paid (USD)<input className={fieldCls} inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></label>
+        <label className={label}>Method<select className={fieldCls} value={method} onChange={e => setMethod(e.target.value)}>{DISBURSEMENT_METHODS.map(m => <option key={m}>{m}</option>)}</select></label>
+        <label className={label}>Reference<input className={fieldCls} value={reference} maxLength={60} onChange={e => setReference(e.target.value)} placeholder="Transfer or cheque no" /></label>
+        <label className={label}>Date paid<input type="date" className={fieldCls} value={date} max={today()} onChange={e => setDate(e.target.value)} /></label>
+      </div>
+      <label className={label}>Note<input className={fieldCls} value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
+      {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
+      <button type="button" disabled={busy} onClick={send} className={`${button} bg-teal-600 text-white border-teal-600 hover:bg-teal-700`}><Banknote className="w-4 h-4" /> Record disbursement</button>
+    </div>
+  );
+}
+
+// ... and later accounts for it: what was spent, with the receipts, and what came back
+function AcquitPanel({ r, busy, onSubmit }: { r: Requisition; busy: boolean; onSubmit: (body: object) => Promise<boolean> }) {
+  const paid = r.disbursement?.amountUSD || 0;
+  const [spent, setSpent] = useState(String(paid));
+  const [returned, setReturned] = useState('0');
+  const [receipts, setReceipts] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const spentN = Number(spent), retN = Number(returned);
+  const left = Math.round((paid - (Number.isFinite(spentN) ? spentN : 0) - (Number.isFinite(retN) ? retN : 0)) * 100) / 100;
+  const send = async () => {
+    const body = { spentUSD: spentN, returnedUSD: retN, receipts: receipts.trim(), note: note.trim() };
+    const problem = acquittalProblem(body, paid);
+    if (problem) { setError(problem); return; }
+    setError(''); await onSubmit(body);
+  };
+  return (
+    <div role="group" aria-label={`Acquit ${r.number}`} className="rounded-lg bg-teal-50 border border-teal-200 p-3 space-y-2">
+      <p className="text-xs font-bold text-teal-800">Account for the USD {paid.toFixed(2)} that was paid out</p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className={label}>Amount spent (USD)<input className={fieldCls} inputMode="decimal" value={spent} onChange={e => setSpent(e.target.value)} /></label>
+        <label className={label}>Amount returned (USD)<input className={fieldCls} inputMode="decimal" value={returned} onChange={e => setReturned(e.target.value)} /></label>
+      </div>
+      <p className={`text-xs font-semibold ${left === 0 ? 'text-emerald-700' : 'text-amber-700'}`}>{left === 0 ? 'Fully accounted for.' : `Still to account for: USD ${left.toFixed(2)}`}</p>
+      <label className={label}>Receipts or invoices<input className={fieldCls} value={receipts} maxLength={500} onChange={e => setReceipts(e.target.value)} placeholder="e.g. Receipt 4471 Hardware Hub; invoice 88" /></label>
+      <label className={label}>Note<input className={fieldCls} value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
+      {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
+      <button type="button" disabled={busy} onClick={send} className={`${button} bg-teal-600 text-white border-teal-600 hover:bg-teal-700`}><FileCheck2 className="w-4 h-4" /> Record acquittal</button>
+    </div>
+  );
+}
+
+export default function Requisitions({ requisitions, company, user, onSubmit, onDecide, onCancel, onFlag, onClarify, onUpdate, onDisburse, onAcquit }: Props) {
+  const approver = canSeeAll(user.role) && user.role !== 'Admin';
+  const needsMe = (r: Requisition) => canDecide(user, r) || canClarify(user, r) || canDisburse(user, r) || canAcquit(user, r);
   const [view, setView] = useState<'action' | 'mine' | 'all'>(approver || requisitions.some(needsMe) ? 'action' : 'mine');
   const [composing, setComposing] = useState(false);
+  const [editing, setEditing] = useState<{ r: Requisition; mode: 'edit' | 'answer' } | null>(null);
+  const [answer, setAnswer] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -116,14 +193,32 @@ export default function Requisitions({ requisitions, company, user, onSubmit, on
     finally { setBusy(false); }
   };
 
+  const openEdit = (r: Requisition, mode: 'edit' | 'answer') => {
+    setEditing({ r, mode }); setComposing(true); setMessage(null); setAnswer('');
+    setTitle(r.title); setDepartment(r.department); setNeededBy(r.neededBy); setPriority(r.priority); setJustification(r.justification);
+    setLines(r.items.map(l => ({ description: l.description, quantity: String(l.quantity), unit: l.unit, cost: String(l.unitCostUSD) })));
+  };
+  const resetForm = () => { setComposing(false); setEditing(null); setAnswer(''); setTitle(''); setDepartment(''); setJustification(''); setPriority('Normal'); setNeededBy(today()); setLines([blankLine()]); };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const items = lines.map(l => ({ description: l.description.trim(), quantity: Number(l.quantity), unit: l.unit, unitCostUSD: Number(l.cost) }));
     const doc = { id: uid('RQ'), title: title.trim(), department, neededBy, priority, justification: justification.trim(), items };
     const problem = requisitionProblem(doc);
     if (problem) { setMessage({ kind: 'error', text: problem }); return; }
+    if (editing) {
+      const changed = changedFields(editing.r, doc).length > 0;
+      if (editing.mode === 'edit') {
+        if (!changed) { setMessage({ kind: 'error', text: 'Nothing was changed.' }); return; }
+        if (await run(() => onUpdate(editing.r, doc), `${editing.r.number} updated.`)) resetForm();
+      } else {
+        if (!answer.trim()) { setMessage({ kind: 'error', text: 'Write your answer to the question.' }); return; }
+        if (await run(() => onClarify(editing.r, answer.trim(), changed ? doc : undefined), changed ? `Your answer and changes on ${editing.r.number} were sent.` : `Your answer on ${editing.r.number} was sent.`)) resetForm();
+      }
+      return;
+    }
     const ok = await run(() => onSubmit(doc), 'Requisition submitted. It is now with the General Manager.');
-    if (ok) { setComposing(false); setTitle(''); setDepartment(''); setJustification(''); setPriority('Normal'); setLines([blankLine()]); setView('mine'); }
+    if (ok) { resetForm(); setView('mine'); }
   };
 
   return (
@@ -133,7 +228,7 @@ export default function Requisitions({ requisitions, company, user, onSubmit, on
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2"><ClipboardCheck className="w-5 h-5 text-brand-600" /> Requisitions</h2>
           <p className="text-xs text-slate-500 mt-0.5">Ask for something to be bought. Each request is approved by the General Manager, then Finance, then an Accountant or a Director.</p>
         </div>
-        <button type="button" onClick={() => { setComposing(v => !v); setMessage(null); }} className="text-sm font-bold flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-600 text-white hover:bg-brand-700 cursor-pointer">
+        <button type="button" onClick={() => { if (composing) resetForm(); else { setComposing(true); setMessage(null); } }} className="text-sm font-bold flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-600 text-white hover:bg-brand-700 cursor-pointer">
           <Plus className="w-4 h-4" /> New requisition
         </button>
       </div>
@@ -141,7 +236,15 @@ export default function Requisitions({ requisitions, company, user, onSubmit, on
       {message && <div role={message.kind === 'error' ? 'alert' : 'status'} className={`text-sm rounded-lg border px-3 py-2 ${message.kind === 'error' ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}`}>{message.text}</div>}
 
       {composing && (
-        <form aria-label="New requisition" onSubmit={submit} className="bg-white rounded-xl border border-slate-200/70 shadow-sm p-4 space-y-4">
+        <form aria-label={editing ? (editing.mode === 'edit' ? `Edit ${editing.r.number}` : `Answer and update ${editing.r.number}`) : 'New requisition'} onSubmit={submit} className="bg-white rounded-xl border border-slate-200/70 shadow-sm p-4 space-y-4">
+          {editing && <p className="text-sm font-bold text-slate-800">{editing.mode === 'edit' ? `Change ${editing.r.number}` : `Answer the question on ${editing.r.number} and update it if needed`}</p>}
+          {editing?.mode === 'answer' && (
+            <div className="rounded-lg bg-orange-50 border border-orange-200 p-3 space-y-2">
+              <p className="text-sm text-slate-700"><span className="text-xs font-bold text-orange-800 block">The question</span>{[...editing.r.steps].reverse().find(x => x.decision === 'Flagged')?.note}</p>
+              <label className={label}>Your answer<input aria-label="Your answer" className={input} value={answer} maxLength={500} onChange={e => setAnswer(e.target.value)} /></label>
+              {editing.r.steps.some(x => x.decision === 'Approved' && !x.voided) && <p className="text-xs text-orange-800">Changing the requisition cancels the approvals it already has, and it starts again with the General Manager. An answer alone keeps them.</p>}
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <label className={`${label} md:col-span-2`}>Title<input className={input} value={title} maxLength={120} onChange={e => setTitle(e.target.value)} placeholder="e.g. Replacement deep fryer" /></label>
             <label className={label}>Department
@@ -174,8 +277,8 @@ export default function Requisitions({ requisitions, company, user, onSubmit, on
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm font-bold text-slate-800">Estimated total <span data-testid="draft-total">{usd(draftTotal)}</span></p>
             <div className="flex gap-2">
-              <button type="button" className={button} onClick={() => setComposing(false)}>Cancel</button>
-              <button type="submit" disabled={busy} className="text-sm font-bold flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-600 text-white hover:bg-brand-700 cursor-pointer disabled:opacity-50"><Send className="w-4 h-4" /> Submit for approval</button>
+              <button type="button" className={button} onClick={resetForm}>Cancel</button>
+              <button type="submit" disabled={busy} className="text-sm font-bold flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-600 text-white hover:bg-brand-700 cursor-pointer disabled:opacity-50"><Send className="w-4 h-4" /> {editing ? (editing.mode === 'edit' ? 'Save changes' : 'Send answer and update') : 'Submit for approval'}</button>
             </div>
           </div>
         </form>
@@ -259,6 +362,7 @@ export default function Requisitions({ requisitions, company, user, onSubmit, on
                           <input aria-label={`Answer for ${r.number}`} className={input} value={notes[r.id] || ''} maxLength={500} onChange={e => setNotes({ ...notes, [r.id]: e.target.value })} />
                         </label>
                         <button type="button" disabled={busy} className={`${button} bg-orange-600 text-white border-orange-600 hover:bg-orange-700`} onClick={() => run(() => onClarify(r, (notes[r.id] || '').trim()), `Your answer on ${r.number} was sent.`)}><Send className="w-4 h-4" /> Send answer</button>
+                        <button type="button" disabled={busy} className={`${button} ml-2`} onClick={() => openEdit(r, 'answer')}><Pencil className="w-4 h-4" /> Change the requisition and answer</button>
                       </div>
                     )}
                     {canDecide(user, r) && (
@@ -275,7 +379,23 @@ export default function Requisitions({ requisitions, company, user, onSubmit, on
                         </div>
                       </div>
                     )}
-                    {r.status === 'Approved' && <button type="button" disabled={busy} className={`${button} bg-slate-800 text-white border-slate-800 hover:bg-slate-900`} onClick={() => download(r)}><Download className="w-4 h-4" /> Download PDF</button>}
+                    {canEdit(user, r) && <button type="button" disabled={busy} className={button} onClick={() => openEdit(r, 'edit')}><Pencil className="w-4 h-4" /> Edit this requisition</button>}
+                    {canDisburse(user, r) && <DisbursePanel r={r} busy={busy} onSubmit={body => run(() => onDisburse(r, body), `${r.number} paid out.`)} />}
+                    {canAcquit(user, r) && <AcquitPanel r={r} busy={busy} onSubmit={body => run(() => onAcquit(r, body), `${r.number} acquitted.`)} />}
+                    {r.disbursement && (
+                      <div className="text-xs text-slate-600 space-y-0.5" aria-label="Disbursement">
+                        <p className="font-bold text-slate-800">Disbursed</p>
+                        <p>USD {r.disbursement.amountUSD.toFixed(2)} by {r.disbursement.method}{r.disbursement.reference ? ` (${r.disbursement.reference})` : ''} on {r.disbursement.date}, recorded by {r.disbursement.byName} ({r.disbursement.byRole}).{r.disbursement.note ? ` ${r.disbursement.note}` : ''}</p>
+                      </div>
+                    )}
+                    {r.acquittal && (
+                      <div className="text-xs text-slate-600 space-y-0.5" aria-label="Acquittal">
+                        <p className="font-bold text-slate-800">Acquitted</p>
+                        <p>USD {r.acquittal.spentUSD.toFixed(2)} spent and USD {r.acquittal.returnedUSD.toFixed(2)} returned, recorded by {r.acquittal.byName} ({r.acquittal.byRole}) on {when(r.acquittal.at)}.{r.acquittal.receipts ? ` Receipts: ${r.acquittal.receipts}.` : ''}{r.acquittal.note ? ` ${r.acquittal.note}` : ''}</p>
+                      </div>
+                    )}
+                    {(r.status === 'Approved' || r.status === 'Disbursed' || r.status === 'Acquitted') && <button type="button" disabled={busy} className={`${button} bg-slate-800 text-white border-slate-800 hover:bg-slate-900`} onClick={() => download(r)}><Download className="w-4 h-4" /> Download PDF</button>}
+                    {(r.status === 'Approved' || r.status === 'Disbursed') && <p className="text-xs text-slate-500">{r.status === 'Approved' ? 'Waiting for the Treasurer or Finance Manager to pay it out.' : 'Paid out. Waiting for the Treasurer or Finance Manager to record the acquittal.'}</p>}
                     {isOpen(r.status) && mine && !canDecide(user, r) && !canClarify(user, r) && <p className="text-xs text-slate-500">{stage ? `Waiting for the ${stage.label}.` : 'Waiting for your answer to the flag.'}</p>}
                     {canCancel(user, r) && <button type="button" disabled={busy} className={button} onClick={() => run(() => onCancel(r), `${r.number} cancelled.`)}><Ban className="w-4 h-4" /> Cancel this requisition</button>}
                   </div>

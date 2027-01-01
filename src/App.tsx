@@ -358,8 +358,12 @@ export default function App() {
     try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/flag`, { note, status: r.status }); }
     finally { await syncRef.current?.refresh(true); }
   };
-  const handleClarifyRequisition = async (r: Requisition, note: string) => {
-    try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/clarify`, { note }); }
+  const handleClarifyRequisition = async (r: Requisition, note: string, details?: object) => {
+    try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/clarify`, { note, details }); }
+    finally { await syncRef.current?.refresh(true); }
+  };
+  const requisitionCall = (r: Requisition, action: string) => async (body: object) => {
+    try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/${action}`, body); }
     finally { await syncRef.current?.refresh(true); }
   };
   const handleCancelRequisition = async (r: Requisition) => {
@@ -1210,6 +1214,8 @@ export default function App() {
                     orders={liveOrders}
                     invoices={invoices}
                     role={currentRole}
+                    userId={currentUser?.id || ''}
+                    requisitions={requisitions}
                     isOffline={isOffline}
                     onNavigate={navigateToTab}
                     canNavigate={tab => canAccess(currentRole, tab)}
@@ -1339,7 +1345,7 @@ export default function App() {
                 )}
 
                 {activeTab === 'requisitions' && currentUser && (
-                  <Requisitions requisitions={requisitions} company={company} onFlag={handleFlagRequisition} onClarify={handleClarifyRequisition} user={{ id: currentUser.id, name: currentUser.name, role: currentRole }} onSubmit={handleSubmitRequisition} onDecide={handleDecideRequisition} onCancel={handleCancelRequisition} />
+                  <Requisitions requisitions={requisitions} company={company} onFlag={handleFlagRequisition} onClarify={handleClarifyRequisition} onUpdate={(r, d) => requisitionCall(r, 'update')(d)} onDisburse={(r, b) => requisitionCall(r, 'disburse')(b)} onAcquit={(r, b) => requisitionCall(r, 'acquit')(b)} user={{ id: currentUser.id, name: currentUser.name, role: currentRole }} onSubmit={handleSubmitRequisition} onDecide={handleDecideRequisition} onCancel={handleCancelRequisition} />
                 )}
 
                 {activeTab === 'expenses' && (

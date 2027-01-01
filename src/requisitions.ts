@@ -4,7 +4,7 @@ import { OperationalRole } from './types';
 // finished by an Accountant or a Director. Shared by the Requisitions page and the server so both apply the same rules.
 
 export type RequisitionStage = 'gm' | 'finance' | 'final';
-export type RequisitionStatus = 'Awaiting General Manager' | 'Awaiting Finance' | 'Awaiting Accountant or Director' | 'Flagged for clarification' | 'Approved' | 'Rejected' | 'Cancelled';
+export type RequisitionStatus = 'Awaiting General Manager' | 'Awaiting Finance' | 'Awaiting Accountant or Director' | 'Flagged for clarification' | 'Approved' | 'Disbursed' | 'Acquitted' | 'Rejected' | 'Cancelled';
 
 export const STAGES: { stage: RequisitionStage; status: RequisitionStatus; label: string; roles: OperationalRole[] }[] = [
   { stage: 'gm', status: 'Awaiting General Manager', label: 'General Manager', roles: ['General Manager'] },
@@ -18,12 +18,18 @@ export interface RequisitionLine { description: string; quantity: number; unit: 
 export interface RequisitionStep {
   stage: RequisitionStage;
   // Flagged: an approver asked the requester a question. Clarified: the requester answered it.
-  decision: 'Approved' | 'Rejected' | 'Not needed' | 'Flagged' | 'Clarified';
+  decision: 'Approved' | 'Rejected' | 'Not needed' | 'Flagged' | 'Clarified' | 'Edited';
   byId: string; byName: string; byRole: string;
   note: string;
   at: string;
   signature?: string; // on an approval: the code the QR carries, so the approval can be verified
+  voided?: true; // an approval given to an earlier version of the requisition; the requester has since changed it
 }
+
+// Money paid out once a requisition is approved, and the account of how it was spent
+export const DISBURSEMENT_METHODS = ['Cash', 'Bank Transfer', 'Mobile Pay', 'Cheque'] as const;
+export interface Disbursement { amountUSD: number; method: string; reference: string; date: string; note: string; byId: string; byName: string; byRole: string; at: string }
+export interface Acquittal { spentUSD: number; returnedUSD: number; receipts: string; note: string; byId: string; byName: string; byRole: string; at: string }
 export interface Requisition {
   id: string;
   number: string; // set by the server
@@ -39,12 +45,21 @@ export interface Requisition {
   status: RequisitionStatus;
   flaggedAt?: RequisitionStage; // while flagged: the step that asked, and that gets it back once it is answered
   steps: RequisitionStep[];
+  disbursement?: Disbursement;
+  acquittal?: Acquittal;
   updatedAt: string;
 }
 
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const lineTotal = (l: { quantity: number; unitCostUSD: number }) => money(l.quantity * l.unitCostUSD);
 export const totalOf = (items: { quantity: number; unitCostUSD: number }[]) => money(items.reduce((s, l) => s + lineTotal(l), 0));
+
+// Treasurer and Finance Manager pay out an approved requisition and account for what was spent
+export const CASHIER_ROLES = ['Treasurer', 'Finance Manager'];
+export const canDisburse = (user: { id: string; role: string }, r: Pick<Requisition, 'status' | 'requestedBy'>) =>
+  r.status === 'Approved' && CASHIER_ROLES.includes(user.role) && r.requestedBy.id !== user.id;
+export const canAcquit = (user: { id: string; role: string }, r: Pick<Requisition, 'status' | 'requestedBy'>) =>
+  r.status === 'Disbursed' && CASHIER_ROLES.includes(user.role) && r.requestedBy.id !== user.id;
 
 export const isOpen = (status: RequisitionStatus) => STAGES.some(s => s.status === status) || status === 'Flagged for clarification';
 export const stageOf = (status: RequisitionStatus) => STAGES.find(s => s.status === status) || null;
@@ -71,9 +86,71 @@ export const canFlag = canDecide;
 export const canClarify = (user: { id: string }, r: Pick<Requisition, 'status' | 'requestedBy'>) => r.status === 'Flagged for clarification' && r.requestedBy.id === user.id;
 export const statusOfStage = (stage: RequisitionStage): RequisitionStatus => STAGES.find(s => s.stage === stage)!.status;
 // The decision a step ended with (approved, rejected or skipped), as opposed to a question asked or answered
-export const decisionAt = (r: Pick<Requisition, 'steps'>, stage: RequisitionStage) => r.steps.find(x => x.stage === stage && (x.decision === 'Approved' || x.decision === 'Rejected' || x.decision === 'Not needed'));
+export const decisionAt = (r: Pick<Requisition, 'steps'>, stage: RequisitionStage) => r.steps.find(x => !x.voided && x.stage === stage && (x.decision === 'Approved' || x.decision === 'Rejected' || x.decision === 'Not needed'));
+export const hasApproval = (r: Pick<Requisition, 'steps'>) => r.steps.some(x => x.decision === 'Approved' && !x.voided);
 
-export const canSeeAll = (role: string) => role === 'Admin' || STAGES.some(s => (s.roles as string[]).includes(role));
+// The author may change it before the first approver has approved, and while it is flagged (when it may also restart the approvals)
+export const canEdit = (user: { id: string }, r: Pick<Requisition, 'status' | 'requestedBy' | 'steps'>) =>
+  r.requestedBy.id === user.id && STAGES.some(s => s.status === r.status) && !hasApproval(r);
+export const canEditFlagged = (user: { id: string }, r: Pick<Requisition, 'status' | 'requestedBy'>) => canClarify(user, r);
+
+const CONTENT_FIELDS = ['title', 'department', 'neededBy', 'priority', 'justification'] as const;
+const itemsKey = (items: RequisitionLine[]) => JSON.stringify(items.map(l => [l.description.trim(), l.quantity, l.unit, l.unitCostUSD]));
+// Which details differ between what is on record and what the requester now sends
+export function changedFields(before: Pick<Requisition, 'title' | 'department' | 'neededBy' | 'priority' | 'justification' | 'items'>, after: typeof before): string[] {
+  const out: string[] = CONTENT_FIELDS.filter(f => String(before[f]).trim() !== String(after[f]).trim());
+  if (itemsKey(before.items) !== itemsKey(after.items)) out.push('items');
+  return out;
+}
+
+// Counts and values for the manager dashboard
+export function requisitionSummary(list: Requisition[], user: { id: string; role: string }) {
+  const sum = (rs: Requisition[], f: (r: Requisition) => number) => money(rs.reduce((t, r) => t + f(r), 0));
+  const by = (...st: RequisitionStatus[]) => list.filter(r => st.includes(r.status));
+  const inApproval = by('Awaiting General Manager', 'Awaiting Finance', 'Awaiting Accountant or Director', 'Flagged for clarification');
+  const toPay = by('Approved'), toAcquit = by('Disbursed'), closed = by('Acquitted');
+  return {
+    needsMe: list.filter(r => canDecide(user, r) || canClarify(user, r) || canDisburse(user, r) || canAcquit(user, r)),
+    inApproval: { count: inApproval.length, totalUSD: sum(inApproval, r => r.totalUSD) },
+    flagged: by('Flagged for clarification').length,
+    awaitingDisbursement: { count: toPay.length, totalUSD: sum(toPay, r => r.totalUSD) },
+    awaitingAcquittal: { count: toAcquit.length, outstandingUSD: sum(toAcquit, r => r.disbursement?.amountUSD || 0) },
+    acquitted: { count: closed.length, spentUSD: sum(closed, r => r.acquittal?.spentUSD || 0), returnedUSD: sum(closed, r => r.acquittal?.returnedUSD || 0) },
+    rejected: by('Rejected').length,
+  };
+}
+
+// What the Treasurer or Finance Manager enters
+export function disbursementProblem(doc: any, approvedUSD: number): string | null {
+  if (!doc || typeof doc !== 'object') return 'Check the disbursement.';
+  if (typeof doc.amountUSD !== 'number' || !Number.isFinite(doc.amountUSD) || doc.amountUSD <= 0) return 'Enter the amount paid out.';
+  if (money(doc.amountUSD) !== doc.amountUSD) return 'The amount can have at most two decimal places.';
+  if (doc.amountUSD > approvedUSD + 0.004) return `The amount cannot be more than the approved USD ${approvedUSD.toFixed(2)}.`;
+  if (!(DISBURSEMENT_METHODS as readonly string[]).includes(doc.method)) return 'Choose how it was paid.';
+  if (!isDay(doc.date)) return 'Enter the date it was paid.';
+  const ref = typeof doc.reference === 'string' ? doc.reference.trim() : '';
+  if (ref.length > 60) return 'The reference is too long.';
+  if (doc.method !== 'Cash' && !ref) return 'Enter the reference (transfer number, cheque number or mobile payment code).';
+  if (typeof doc.note === 'string' && doc.note.length > 500) return 'The note is too long.';
+  return null;
+}
+
+// What is entered to account for a disbursement: what was spent and what came back must add up to what was paid out
+export function acquittalProblem(doc: any, disbursedUSD: number): string | null {
+  if (!doc || typeof doc !== 'object') return 'Check the acquittal.';
+  for (const k of ['spentUSD', 'returnedUSD'] as const) {
+    if (typeof doc[k] !== 'number' || !Number.isFinite(doc[k]) || doc[k] < 0) return k === 'spentUSD' ? 'Enter the amount spent (0 if none).' : 'Enter the amount returned (0 if none).';
+    if (money(doc[k]) !== doc[k]) return 'Amounts can have at most two decimal places.';
+  }
+  if (Math.abs(money(doc.spentUSD + doc.returnedUSD) - disbursedUSD) > 0.004) return `Spent plus returned must equal the USD ${disbursedUSD.toFixed(2)} that was paid out. It is USD ${money(doc.spentUSD + doc.returnedUSD).toFixed(2)}.`;
+  const receipts = typeof doc.receipts === 'string' ? doc.receipts.trim() : '';
+  if (doc.spentUSD > 0 && !receipts) return 'List the receipts or invoices that support what was spent.';
+  if (receipts.length > 500 || (typeof doc.note === 'string' && doc.note.length > 500)) return 'The receipts list or note is too long.';
+  return null;
+}
+
+
+export const canSeeAll = (role: string) => role === 'Admin' || CASHIER_ROLES.includes(role) || STAGES.some(s => (s.roles as string[]).includes(role));
 export const canSee = (user: { id: string; role: string }, r: Pick<Requisition, 'requestedBy'>) => canSeeAll(user.role) || r.requestedBy.id === user.id;
 export const canCancel = (user: { id: string; role: string }, r: Pick<Requisition, 'status' | 'requestedBy'>) =>
   isOpen(r.status) && (r.requestedBy.id === user.id || user.role === 'Admin');
