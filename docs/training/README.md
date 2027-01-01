@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.10.0.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.10.1.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -69,7 +69,7 @@ action is logged against the person who is signed in.
 
 Each role sees only its own pages in the left-hand menu. ✓ means the role can open the page.
 
-A **Director** has the same access and powers as a General Manager (including approving a staff discount). An **Accountant**, a **Treasurer** and a **Finance Manager** have the same access as Finance. The Treasurer and the Finance Manager also pay out and account for approved requisitions (see Requisitions). Only an Admin can give someone a role, under **User Management**.
+A **Director** has the same access and powers as a General Manager (including approving a staff discount). An **Accountant**, a **Treasurer** and a **Finance Manager** have the same access as Finance. The Finance Manager can give the second approval on a requisition, and the Treasurer and the Finance Manager pay out and account for approved requisitions (see Requisitions). Only an Admin can give someone a role, under **User Management**.
 
 | Page | Admin | General Manager | Director | Receptionist | Cashier | Chef/Kitchen | Butler/Events | Butcher/Cafe | Finance | Accountant | Treasurer | Finance Manager |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -705,7 +705,7 @@ Use **Requisitions** (Operations menu) to ask for something to be bought.
 Every requisition is approved in the same order:
 
 1. **General Manager**
-2. **Finance**
+2. **Finance or Finance Manager** (either one)
 3. **Accountant or Director** (either one can give the final approval)
 
 Open a requisition to see the steps, who approved each one and their notes. An approver opens the **Needs my action** tab, reads the request, and presses **Approve**, **Flag for clarification** or **Reject**.
@@ -718,7 +718,7 @@ You cannot approve, flag or reject your own request, and a step cannot be skippe
 
 **Changing a requisition.** The person who raised it can press **Edit this requisition** until the first approver has approved it. Once an approver has signed, it is locked, except when it is flagged: then the requester presses **Change the requisition and answer**, edits it and sends the answer together. A change cancels the approvals already given (their QR codes then show **Superseded**) and the requisition starts again with the first approver, because they approved something different. Answering without changing anything keeps the approvals.
 
-**Paying out and accounting for it.** After the last approval a requisition shows **Approved**. The **Treasurer** or the **Finance Manager** (never the person who raised it) then:
+**Paying out and accounting for it.** After the last approval a requisition shows **Approved**. The **Treasurer** or the **Finance Manager** (never the person who raised it, and a Finance Manager never one they approved themselves) then:
 
 1. Presses **Record disbursement** under **Needs my action**: the amount paid (no more than approved), the method, the reference (transfer, cheque or mobile payment number; not needed for cash) and the date. The requisition becomes **Disbursed**.
 2. Once the money has been used, presses **Record acquittal**: the amount **spent** (with the receipts or invoices that support it) and the amount **returned**. Spent plus returned must equal what was paid out. The requisition becomes **Acquitted** and is closed.

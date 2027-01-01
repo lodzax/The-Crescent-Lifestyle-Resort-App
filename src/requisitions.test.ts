@@ -21,7 +21,7 @@ test('a General Manager\'s own request starts at Finance', () => assert.equal(fi
 test('only the role for the current step may decide, and never on their own request', () => {
   const who = (status: Requisition['status']) => ALL_ROLES.filter(role => canDecide({ id: 'approver', role }, req(status))).sort();
   assert.deepEqual(who('Awaiting General Manager'), ['General Manager']);
-  assert.deepEqual(who('Awaiting Finance'), ['Finance']);
+  assert.deepEqual(who('Awaiting Finance'), ['Finance', 'Finance Manager']);
   assert.deepEqual(who('Awaiting Accountant or Director'), ['Accountant', 'Director']);
   for (const s of ['Approved', 'Rejected', 'Cancelled'] as const) assert.deepEqual(who(s), []);
   assert.equal(canDecide({ id: 'u1', role: 'Finance' }, req('Awaiting Finance', 'u1')), false);
@@ -110,6 +110,8 @@ test('only the Treasurer or Finance Manager pay out and acquit, never for their 
   assert.deepEqual(roles.filter(role => canDisburse({ id: 'z', role }, full('Approved'))).sort(), ['Finance Manager', 'Treasurer']);
   assert.deepEqual(roles.filter(role => canAcquit({ id: 'z', role }, full('Disbursed'))).sort(), ['Finance Manager', 'Treasurer']);
   assert.equal(canDisburse({ id: 'u1', role: 'Treasurer' }, full('Approved', [], 'u1')), false);
+  assert.equal(canDisburse({ id: 'a', role: 'Finance Manager' }, full('Approved', [step('Approved', 'finance')])), false, 'not one they approved');
+  assert.equal(canDisburse({ id: 'a', role: 'Finance Manager' }, full('Approved', [step('Approved', 'finance', { voided: true })])), true, 'a voided approval does not count');
   assert.equal(canDisburse({ id: 'z', role: 'Treasurer' }, full('Awaiting Finance')), false, 'not before it is approved');
   assert.equal(canAcquit({ id: 'z', role: 'Treasurer' }, full('Approved')), false, 'not before it is paid out');
 });

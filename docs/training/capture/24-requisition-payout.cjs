@@ -1,4 +1,4 @@
-// Step 24: changing a requisition, and paying it out and accounting for it. The requester can edit it until the first approver
+// Step 24: changing a requisition (and the Finance Manager as second approver), and paying it out and accounting for it. The requester can edit it until the first approver
 // approves, and can change a flagged one (which cancels the approvals it had). After the last approval the Treasurer or the
 // Finance Manager pays it out and then acquits it. Also the Requisitions section of the manager dashboard.
 const assert = require('assert/strict');
@@ -113,6 +113,16 @@ step('24 requisition payout', async (page, c) => {
   await approveAll(ownDoc.id);
   assert.equal((await pay(T.treasurer, ownDoc.id, { ...payDoc, amountUSD: 100 })).status, 403, 'not your own');
   assert.equal((await pay(T.fm, ownDoc.id, { ...payDoc, amountUSD: 100 })).status, 200, 'another person can');
+
+  // The second approval can be given by the Finance Manager; they then cannot pay out what they approved
+  const fmReq = await mk('Linen trolleys');
+  assert.equal((await decide(T.fm, fmReq.id, { decision: 'approve' })).status, 403, 'not at the first step');
+  await decide(T.gm, fmReq.id, { decision: 'approve' });
+  assert.equal((await decide(T.fm, fmReq.id, { decision: 'approve', note: 'Within budget' })).status, 200, 'the Finance Manager gives the second approval');
+  assert.equal((await find(T.gm, 'Linen trolleys')).steps.find(x => x.stage === 'finance' && x.decision === 'Approved').byRole, 'Finance Manager');
+  await decide(T.accountant, fmReq.id, { decision: 'approve' });
+  assert.equal((await pay(T.fm, fmReq.id, { ...payDoc, amountUSD: 100 })).status, 403, 'a Finance Manager cannot pay out what they approved');
+  assert.equal((await pay(T.treasurer, fmReq.id, { ...payDoc, amountUSD: 100 })).status, 200, 'the Treasurer can');
 
   // On screen: the Treasurer pays out an approved requisition
   const g = await mk('Tent pegs'); await approveAll(g.id);

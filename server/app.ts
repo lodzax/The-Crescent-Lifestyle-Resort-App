@@ -13,7 +13,7 @@ import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
 import { discountSaved, staffDiscountProblem } from '../src/staffDiscount';
 import { drinksPriceProblem } from '../src/drinksMarkup';
-import { Requisition, RequisitionStage, RequisitionStep, STAGES, acquittalProblem, afterApproval, canAcquit, canCancel, canClarify, canDecide, canDisburse, canEdit, canFlag, canSee, changedFields, disbursementProblem, firstStatus, hasApproval, requisitionProblem, stageOf, statusOfStage, totalOf } from '../src/requisitions';
+import { Requisition, RequisitionStage, RequisitionStep, STAGES, acquittalProblem, afterApproval, canAcquit, canCancel, canClarify, canDecide, approvedBy, canDisburse, canEdit, canFlag, canSee, changedFields, disbursementProblem, firstStatus, hasApproval, requisitionProblem, stageOf, statusOfStage, totalOf } from '../src/requisitions';
 import { COUNT_LOCATIONS, canCountStock, countProblem, gram } from '../src/stockCounts';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
 import { AccountPayment, BillingInvoice, CustomerAccount, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockCount, StockCountLocation, StockIssue, Supplier } from '../src/types';
@@ -1235,6 +1235,7 @@ export function createApp(pool: Pool, staticDir: string) {
       const r = await lockRequisition(c, req.params.id);
       if (r.status !== 'Approved') throw new HttpError(409, r.status === 'Disbursed' || r.status === 'Acquitted' ? 'This requisition has already been paid out.' : 'Only an approved requisition can be paid out.');
       if (r.requestedBy.id === u.id) throw new HttpError(403, 'You cannot pay out your own requisition. Another person must.');
+      if (approvedBy(u, r)) throw new HttpError(403, 'You approved this requisition, so someone else must pay it out.');
       if (!canDisburse(u, r)) throw new HttpError(403, 'Only the Treasurer or the Finance Manager can pay out a requisition.');
       const b = req.body || {};
       const problem = disbursementProblem(b, r.totalUSD);

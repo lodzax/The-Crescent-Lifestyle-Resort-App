@@ -8,7 +8,7 @@ export type RequisitionStatus = 'Awaiting General Manager' | 'Awaiting Finance' 
 
 export const STAGES: { stage: RequisitionStage; status: RequisitionStatus; label: string; roles: OperationalRole[] }[] = [
   { stage: 'gm', status: 'Awaiting General Manager', label: 'General Manager', roles: ['General Manager'] },
-  { stage: 'finance', status: 'Awaiting Finance', label: 'Finance', roles: ['Finance'] },
+  { stage: 'finance', status: 'Awaiting Finance', label: 'Finance or Finance Manager', roles: ['Finance', 'Finance Manager'] },
   { stage: 'final', status: 'Awaiting Accountant or Director', label: 'Accountant or Director', roles: ['Accountant', 'Director'] },
 ];
 export const REQUISITION_PRIORITIES = ['Normal', 'Urgent'] as const;
@@ -56,8 +56,10 @@ export const totalOf = (items: { quantity: number; unitCostUSD: number }[]) => m
 
 // Treasurer and Finance Manager pay out an approved requisition and account for what was spent
 export const CASHIER_ROLES = ['Treasurer', 'Finance Manager'];
-export const canDisburse = (user: { id: string; role: string }, r: Pick<Requisition, 'status' | 'requestedBy'>) =>
-  r.status === 'Approved' && CASHIER_ROLES.includes(user.role) && r.requestedBy.id !== user.id;
+// ... and never one they raised or approved themselves
+export const approvedBy = (user: { id: string }, r: Pick<Requisition, 'steps'>) => r.steps.some(x => x.decision === 'Approved' && !x.voided && x.byId === user.id);
+export const canDisburse = (user: { id: string; role: string }, r: Pick<Requisition, 'status' | 'requestedBy' | 'steps'>) =>
+  r.status === 'Approved' && CASHIER_ROLES.includes(user.role) && r.requestedBy.id !== user.id && !approvedBy(user, r);
 export const canAcquit = (user: { id: string; role: string }, r: Pick<Requisition, 'status' | 'requestedBy'>) =>
   r.status === 'Disbursed' && CASHIER_ROLES.includes(user.role) && r.requestedBy.id !== user.id;
 
