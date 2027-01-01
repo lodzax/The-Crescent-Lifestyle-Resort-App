@@ -13,7 +13,7 @@ import { hasSellingPrice, menuItemFor } from '../src/menuFromStock';
 import { nameKey, nameTaken, namesOf, supplierChanges, supplierProblem } from '../src/suppliers';
 import { discountSaved, staffDiscountProblem } from '../src/staffDiscount';
 import { drinksPriceProblem } from '../src/drinksMarkup';
-import { Requisition, RequisitionStep, afterApproval, canCancel, canDecide, canSee, firstStatus, requisitionProblem, stageOf, totalOf } from '../src/requisitions';
+import { Requisition, RequisitionStage, RequisitionStep, STAGES, afterApproval, canCancel, canClarify, canDecide, canFlag, canSee, firstStatus, requisitionProblem, stageOf, statusOfStage, totalOf } from '../src/requisitions';
 import { COUNT_LOCATIONS, canCountStock, countProblem, gram } from '../src/stockCounts';
 import { closeProblem, issueFigures, issueProblem, tenths } from '../src/stockIssues';
 import { AccountPayment, BillingInvoice, CustomerAccount, Expense, InventoryItem, OperationalRole, POSOrder, POSReturn, PosSession, StockCount, StockCountLocation, StockIssue, Supplier } from '../src/types';
@@ -822,6 +822,30 @@ async function applyOp(c: PoolConnection, user: SessionUser, op: Op, withSale: b
   }
 }
 
+// ---- Digital signatures on requisition approvals ----
+// Each approval carries a code made with a key only this server holds, over the requisition's content, the step and the approver.
+// The QR on the page and the PDF opens /verify/..., which recomputes the code: a changed requisition or a made-up code fails.
+let signingKeyCache: Buffer | null = null;
+async function signingKey(pool: Pool): Promise<Buffer> {
+  if (signingKeyCache) return signingKeyCache;
+  await pool.query("INSERT IGNORE INTO app_secrets (k, v) VALUES ('requisition-signing', ?)", [crypto.randomBytes(32).toString('hex')]);
+  const [rows] = await pool.query<RowDataPacket[]>("SELECT v FROM app_secrets WHERE k = 'requisition-signing'");
+  signingKeyCache = Buffer.from(String(rows[0].v), 'hex');
+  return signingKeyCache;
+}
+function signatureFor(key: Buffer, r: Requisition, stage: RequisitionStage, byId: string, at: string): string {
+  const content = crypto.createHash('sha256').update(JSON.stringify([r.number, r.title, r.department, r.neededBy, r.justification, r.items, r.requestedBy.id])).digest('hex');
+  return crypto.createHmac('sha256', key).update(['REQSIG', r.id, r.number, r.totalUSD.toFixed(2), content, stage, byId, at].join('|')).digest('hex').slice(0, 32);
+}
+const esc = (t: unknown) => String(t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
+function verifyPage(ok: boolean, body: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Signature check</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#0f172a">
+<div style="border:2px solid ${ok ? '#059669' : '#e11d48'};border-radius:12px;padding:1.25rem">
+<h1 style="margin:0 0 .5rem;font-size:1.25rem;color:${ok ? '#047857' : '#be123c'}">${ok ? 'Valid signature' : 'Signature NOT valid'}</h1>${body}</div>
+<p style="font-size:.75rem;color:#64748b">The Crescent Lifestyle Resort. This check is made against the server's own records.</p></body></html>`;
+}
+
 export function createApp(pool: Pool, staticDir: string) {
   const app = express();
   app.disable('x-powered-by');
@@ -1113,14 +1137,52 @@ export function createApp(pool: Pool, staticDir: string) {
       // A screen that is behind must not decide a step that has already moved on
       if (req.body?.status && req.body.status !== r.status) throw new HttpError(409, `This requisition is now "${r.status}". Refresh and look again.`);
       const stage = stageOf(r.status);
-      if (!stage) throw new HttpError(409, `This requisition is already ${r.status.toLowerCase()}.`);
+      if (!stage) throw new HttpError(409, r.status === 'Flagged for clarification' ? 'This requisition is flagged and waiting for the requester to answer.' : `This requisition is already ${r.status.toLowerCase()}.`);
       if (r.requestedBy.id === u.id) throw new HttpError(403, 'You cannot approve your own requisition. Another person must.');
       if (!canDecide(u, r)) throw new HttpError(403, `This step is for the ${stage.label}.`);
       const now = new Date().toISOString();
       const step: RequisitionStep = { stage: stage.stage, decision: decision === 'approve' ? 'Approved' : 'Rejected', byId: u.id, byName: u.name, byRole: u.role, note, at: now };
+      if (decision === 'approve') step.signature = signatureFor(await signingKey(pool), r, stage.stage, u.id, now);
       const next: Requisition = { ...r, steps: [...r.steps, step], status: decision === 'approve' ? afterApproval(r.status) : 'Rejected', updatedAt: now };
       await saveRequisition(c, next);
       await audit(c, u, decision === 'approve' ? 'Approve Requisition' : 'Reject Requisition', `${r.number} "${r.title}" (USD ${r.totalUSD.toFixed(2)}) ${decision === 'approve' ? 'approved' : 'rejected'} as ${stage.label}${note ? `: ${note}` : ''}; now ${next.status.toLowerCase()}`, 'Procurement');
+    });
+  }));
+
+  // An approver flags a requisition to ask the requester something; it waits until the requester answers
+  app.post('/api/requisitions/:id/flag', auth, route(async req => {
+    const u = (req as Req).user!;
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (!note) throw new HttpError(400, 'Write the question for the requester.');
+    if (note.length > 500) throw new HttpError(400, 'The question is too long.');
+    await write(pool, async c => {
+      const r = await lockRequisition(c, req.params.id);
+      if (req.body?.status && req.body.status !== r.status) throw new HttpError(409, `This requisition is now "${r.status}". Refresh and look again.`);
+      const stage = stageOf(r.status);
+      if (!stage) throw new HttpError(409, r.status === 'Flagged for clarification' ? 'This requisition is already flagged.' : `This requisition is already ${r.status.toLowerCase()}.`);
+      if (r.requestedBy.id === u.id) throw new HttpError(403, 'You cannot flag your own requisition.');
+      if (!canFlag(u, r)) throw new HttpError(403, `This step is for the ${stage.label}.`);
+      const now = new Date().toISOString();
+      const step: RequisitionStep = { stage: stage.stage, decision: 'Flagged', byId: u.id, byName: u.name, byRole: u.role, note, at: now };
+      await saveRequisition(c, { ...r, steps: [...r.steps, step], status: 'Flagged for clarification', flaggedAt: stage.stage, updatedAt: now });
+      await audit(c, u, 'Flag Requisition', `${r.number} "${r.title}" flagged by ${u.name} (${stage.label}) for ${r.requestedBy.name}: ${note}`, 'Procurement');
+    });
+  }));
+
+  // The requester answers the flag; it goes back to the step that asked, which then approves or rejects
+  app.post('/api/requisitions/:id/clarify', auth, route(async req => {
+    const u = (req as Req).user!;
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (!note) throw new HttpError(400, 'Write your answer.');
+    if (note.length > 500) throw new HttpError(400, 'The answer is too long.');
+    await write(pool, async c => {
+      const r = await lockRequisition(c, req.params.id);
+      if (r.status !== 'Flagged for clarification' || !r.flaggedAt) throw new HttpError(409, 'This requisition is not waiting for an answer.');
+      if (!canClarify(u, r)) throw new HttpError(403, 'Only the person who raised the requisition can answer.');
+      const now = new Date().toISOString();
+      const step: RequisitionStep = { stage: r.flaggedAt, decision: 'Clarified', byId: u.id, byName: u.name, byRole: u.role, note, at: now };
+      await saveRequisition(c, { ...r, steps: [...r.steps, step], status: statusOfStage(r.flaggedAt), flaggedAt: undefined, updatedAt: now });
+      await audit(c, u, 'Clarify Requisition', `${r.number} "${r.title}" answered by ${u.name}; back with the ${STAGES.find(x => x.stage === r.flaggedAt)!.label}: ${note}`, 'Procurement');
     });
   }));
 
@@ -1292,6 +1354,19 @@ export function createApp(pool: Pool, staticDir: string) {
   }));
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));
+  // What a QR on a requisition opens. No sign-in: anyone holding the printout can check it.
+  app.get('/verify/:id/:stage/:code', route(async (req, res) => {
+    const { id, stage, code } = req.params;
+    const [rows] = await pool.query<RowDataPacket[]>("SELECT data FROM records WHERE collection = 'requisitions' AND id = ?", [id]);
+    const r = rows[0] ? (JSON.parse(rows[0].data) as Requisition) : null;
+    const step = r?.steps.find(x => x.stage === stage && x.decision === 'Approved' && x.signature);
+    const expected = r && step ? signatureFor(await signingKey(pool), r, step.stage, step.byId, step.at) : '';
+    const ok = !!r && !!step && code.length === expected.length && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(expected)) && step.signature === expected;
+    res.status(ok ? 200 : 404).type('html').send(ok && r && step
+      ? verifyPage(true, `<p style="margin:.25rem 0">Requisition <b>${esc(r.number)}</b>, USD ${esc(r.totalUSD.toFixed(2))}</p><p style="margin:.25rem 0">Approved as <b>${esc(STAGES.find(x => x.stage === step.stage)!.label)}</b> by <b>${esc(step.byName)}</b> (${esc(step.byRole)})</p><p style="margin:.25rem 0">on ${esc(new Date(step.at).toUTCString())}</p><p style="margin:.25rem 0;font-size:.8rem;color:#64748b">Requisition status now: ${esc(r.status)}. Signature ${esc(step.signature)}</p>`)
+      : verifyPage(false, '<p>This code does not match any approval on record. Do not rely on the document it came from.</p>'));
+  }));
+
   app.use(express.static(staticDir));
   app.get('*', (_req, res) => res.sendFile(path.join(staticDir, 'index.html')));
 

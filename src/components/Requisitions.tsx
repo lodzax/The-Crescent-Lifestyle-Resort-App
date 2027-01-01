@@ -1,19 +1,24 @@
-import React, { useMemo, useState } from 'react';
-import { ClipboardCheck, Plus, Trash2, CheckCircle2, XCircle, Ban, Send, ChevronDown, ChevronUp } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ClipboardCheck, Plus, Trash2, CheckCircle2, XCircle, Ban, Send, ChevronDown, ChevronUp, Flag, Download, ShieldCheck } from 'lucide-react';
 import { OperationalRole } from '../types';
+import { CompanySettings } from '../company';
+import { buildRequisitionPdf, qrDataUrl, verifyUrl } from '../requisitionPdf';
 import { EXPENSE_DEPARTMENTS } from '../expenses';
 import { formatAmount } from '../invoiceMoney';
 import { today } from '../quotationMoney';
-import { REQUISITION_PRIORITIES, REQUISITION_UNITS, Requisition, RequisitionStatus, STAGES, canCancel, canDecide, isOpen, lineTotal, requisitionProblem, totalOf, canSeeAll } from '../requisitions';
+import { REQUISITION_PRIORITIES, REQUISITION_UNITS, Requisition, RequisitionStatus, STAGES, canCancel, canClarify, canDecide, canFlag, decisionAt, isOpen, lineTotal, requisitionProblem, totalOf, canSeeAll } from '../requisitions';
 import { uid } from '../utils';
 import Pagination, { usePagination } from './Pagination';
 
 interface Props {
   requisitions: Requisition[];
+  company: CompanySettings;
   user: { id: string; name: string; role: OperationalRole };
   onSubmit: (doc: Omit<Requisition, 'number' | 'totalUSD' | 'requestedBy' | 'createdAt' | 'status' | 'steps' | 'updatedAt'>) => Promise<void>;
   onDecide: (r: Requisition, decision: 'approve' | 'reject', note: string) => Promise<void>;
   onCancel: (r: Requisition) => Promise<void>;
+  onFlag: (r: Requisition, note: string) => Promise<void>;
+  onClarify: (r: Requisition, note: string) => Promise<void>;
 }
 
 const usd = (n: number) => formatAmount(n, 'USD');
@@ -24,6 +29,7 @@ const STATUS_STYLE: Record<RequisitionStatus, string> = {
   'Awaiting General Manager': 'bg-amber-50 text-amber-700 border-amber-200',
   'Awaiting Finance': 'bg-sky-50 text-sky-700 border-sky-200',
   'Awaiting Accountant or Director': 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  'Flagged for clarification': 'bg-orange-50 text-orange-700 border-orange-300',
   Approved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   Rejected: 'bg-rose-50 text-rose-700 border-rose-200',
   Cancelled: 'bg-slate-100 text-slate-500 border-slate-200',
@@ -39,15 +45,16 @@ function Trail({ r }: { r: Requisition }) {
   return (
     <ol className="flex flex-wrap items-center gap-2 text-xs" aria-label="Approval steps">
       {STAGES.map((s, i) => {
-        const step = r.steps.find(x => x.stage === s.stage);
+        const step = decisionAt(r, s.stage);
+        const flagged = r.flaggedAt === s.stage;
         const done = step?.decision === 'Approved' || step?.decision === 'Not needed';
         const rejected = step?.decision === 'Rejected';
-        const waiting = i === current;
-        const cls = done ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : rejected ? 'bg-rose-50 border-rose-200 text-rose-700' : waiting ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-400';
+        const waiting = i === current || flagged;
+        const cls = done ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : rejected ? 'bg-rose-50 border-rose-200 text-rose-700' : flagged ? 'bg-orange-50 border-orange-300 text-orange-800' : waiting ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-400';
         return (
           <li key={s.stage} className={`px-2.5 py-1.5 rounded-lg border font-semibold ${cls}`}>
             {i + 1}. {s.label}
-            <span className="font-normal"> · {step ? `${step.decision === 'Not needed' ? 'not needed' : step.decision.toLowerCase()} by ${step.byName}` : waiting ? 'waiting' : r.status === 'Cancelled' || r.status === 'Rejected' ? 'not reached' : 'to come'}</span>
+            <span className="font-normal"> · {step ? `${step.decision === 'Not needed' ? 'not needed' : step.decision.toLowerCase()} by ${step.byName}` : flagged ? 'flagged, waiting for the requester' : waiting ? 'waiting' : r.status === 'Cancelled' || r.status === 'Rejected' ? 'not reached' : 'to come'}</span>
           </li>
         );
       })}
@@ -55,9 +62,18 @@ function Trail({ r }: { r: Requisition }) {
   );
 }
 
-export default function Requisitions({ requisitions, user, onSubmit, onDecide, onCancel }: Props) {
+// The QR that proves an approval: it opens the server's own check of the signature
+function SignatureQr({ r, stage, signature }: { r: Requisition; stage: string; signature: string }) {
+  const url = verifyUrl(window.location.origin, r, stage, signature);
+  const [src, setSrc] = useState('');
+  useEffect(() => { let live = true; qrDataUrl(url, 160).then(d => { if (live) setSrc(d); }); return () => { live = false; }; }, [url]);
+  return src ? <img src={src} alt={`Signature QR for the ${stage} approval`} className="w-20 h-20 border border-slate-200 rounded" /> : <div className="w-20 h-20 bg-slate-100 rounded" />;
+}
+
+export default function Requisitions({ requisitions, company, user, onSubmit, onDecide, onCancel, onFlag, onClarify }: Props) {
   const approver = canSeeAll(user.role) && STAGES.some(s => (s.roles as string[]).includes(user.role));
-  const [view, setView] = useState<'action' | 'mine' | 'all'>(approver ? 'action' : 'mine');
+  const needsMe = (r: Requisition) => canDecide(user, r) || canClarify(user, r);
+  const [view, setView] = useState<'action' | 'mine' | 'all'>(approver || requisitions.some(needsMe) ? 'action' : 'mine');
   const [composing, setComposing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -75,13 +91,13 @@ export default function Requisitions({ requisitions, user, onSubmit, onDecide, o
   const draftTotal = totalOf(numbers.map(n => ({ quantity: Number.isFinite(n.quantity) ? n.quantity : 0, unitCostUSD: Number.isFinite(n.unitCostUSD) ? n.unitCostUSD : 0 })));
 
   const counts = useMemo(() => ({
-    action: requisitions.filter(r => canDecide(user, r)).length,
+    action: requisitions.filter(needsMe).length,
     mine: requisitions.filter(r => r.requestedBy.id === user.id).length,
     all: requisitions.length,
   }), [requisitions, user]);
 
   const shown = useMemo(() => {
-    const list = view === 'action' ? requisitions.filter(r => canDecide(user, r)) : view === 'mine' ? requisitions.filter(r => r.requestedBy.id === user.id) : requisitions;
+    const list = view === 'action' ? requisitions.filter(needsMe) : view === 'mine' ? requisitions.filter(r => r.requestedBy.id === user.id) : requisitions;
     return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [requisitions, view, user]);
   const pg = usePagination<Requisition>(shown, view, 'crescent_page_requisitions');
@@ -90,6 +106,13 @@ export default function Requisitions({ requisitions, user, onSubmit, onDecide, o
     setBusy(true); setMessage(null);
     try { await fn(); setMessage({ kind: 'ok', text: ok }); return true; }
     catch (e) { setMessage({ kind: 'error', text: (e as Error).message }); return false; }
+    finally { setBusy(false); }
+  };
+
+  const download = async (r: Requisition) => {
+    setBusy(true); setMessage(null);
+    try { (await buildRequisitionPdf(r, company, window.location.origin)).save(`Crescent_${r.number}.pdf`); }
+    catch (e) { setMessage({ kind: 'error', text: `The PDF could not be made: ${(e as Error).message}` }); }
     finally { setBusy(false); }
   };
 
@@ -159,8 +182,8 @@ export default function Requisitions({ requisitions, user, onSubmit, onDecide, o
       )}
 
       <div role="tablist" aria-label="Show requisitions" className="flex flex-wrap gap-2">
-        {([['action', 'Needs my approval', counts.action], ['mine', 'My requisitions', counts.mine], ['all', 'All requisitions', counts.all]] as const)
-          .filter(([id]) => id === 'mine' || canSeeAll(user.role) && (id === 'all' || approver))
+        {([['action', 'Needs my action', counts.action], ['mine', 'My requisitions', counts.mine], ['all', 'All requisitions', counts.all]] as const)
+          .filter(([id]) => id === 'mine' || (id === 'action' && (approver || counts.action > 0)) || (id === 'all' && canSeeAll(user.role)))
           .map(([id, text, n]) => (
             <button key={id} role="tab" aria-selected={view === id} onClick={() => setView(id)} className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer ${view === id ? 'bg-brand-600 text-white border-brand-600' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
               {text} <span className="opacity-70">({n})</span>
@@ -170,7 +193,7 @@ export default function Requisitions({ requisitions, user, onSubmit, onDecide, o
 
       {shown.length === 0 ? (
         <p className="text-sm text-slate-400 text-center py-10 bg-white rounded-xl border border-slate-200/70">
-          {view === 'action' ? 'Nothing is waiting for your approval.' : view === 'mine' ? 'You have not raised a requisition yet.' : 'No requisitions yet.'}
+          {view === 'action' ? 'Nothing is waiting for you.' : view === 'mine' ? 'You have not raised a requisition yet.' : 'No requisitions yet.'}
         </p>
       ) : (
         <ul className="space-y-3">
@@ -210,23 +233,50 @@ export default function Requisitions({ requisitions, user, onSubmit, onDecide, o
                       <tfoot><tr className="border-t border-slate-200"><th scope="row" colSpan={3} className="py-1.5 text-right font-bold">Total</th><td className="text-right font-bold">{usd(r.totalUSD)}</td></tr></tfoot>
                     </table>
                     {r.steps.some(s => s.note) && (
-                      <ul className="text-xs space-y-1">
-                        {r.steps.filter(s => s.note).map((s, i) => <li key={i} className="text-slate-600"><span className="font-semibold">{s.byName}</span> ({s.byRole}, {s.decision.toLowerCase()} {when(s.at)}): {s.note}</li>)}
+                      <ul className="text-xs space-y-1" aria-label="Notes">
+                        {r.steps.filter(s => s.note).map((s, i) => <li key={i} className={s.decision === 'Flagged' ? 'text-orange-700' : 'text-slate-600'}><span className="font-semibold">{s.byName}</span> ({s.byRole}, {s.decision.toLowerCase()} {when(s.at)}): {s.note}</li>)}
                       </ul>
+                    )}
+                    {r.steps.some(s => s.signature) && (
+                      <div aria-label="Approval signatures" className="space-y-2">
+                        <p className="text-xs font-bold text-slate-700 flex items-center gap-1"><ShieldCheck className="w-4 h-4 text-emerald-600" /> Digital signatures</p>
+                        <div className="flex flex-wrap gap-4">
+                          {r.steps.filter(s => s.signature).map(s => (
+                            <div key={s.stage} className="flex items-center gap-2 text-[11px] text-slate-600">
+                              <SignatureQr r={r} stage={s.stage} signature={s.signature!} />
+                              <div><p className="font-bold text-slate-800">{STAGES.find(x => x.stage === s.stage)?.label}</p><p>{s.byName}</p><p>{when(s.at)}</p><p className="font-mono text-[10px] text-slate-400">{s.signature!.slice(0, 12)}…</p></div>
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-400">Scan a code with a phone to check it against the Crescent system.</p>
+                      </div>
+                    )}
+                    {canClarify(user, r) && (
+                      <div className="rounded-lg bg-orange-50 border border-orange-200 p-3 space-y-2">
+                        <p className="text-xs font-bold text-orange-800">An approver needs more information</p>
+                        <p className="text-sm text-slate-700">{[...r.steps].reverse().find(x => x.decision === 'Flagged')?.note}</p>
+                        <label className={label}>Your answer
+                          <input aria-label={`Answer for ${r.number}`} className={input} value={notes[r.id] || ''} maxLength={500} onChange={e => setNotes({ ...notes, [r.id]: e.target.value })} />
+                        </label>
+                        <button type="button" disabled={busy} className={`${button} bg-orange-600 text-white border-orange-600 hover:bg-orange-700`} onClick={() => run(() => onClarify(r, (notes[r.id] || '').trim()), `Your answer on ${r.number} was sent.`)}><Send className="w-4 h-4" /> Send answer</button>
+                      </div>
                     )}
                     {canDecide(user, r) && (
                       <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 space-y-2">
                         <p className="text-xs font-bold text-amber-800">Your decision as {stage?.label}</p>
-                        <label className={label}>Note (required to reject)
+                        {r.steps.some(x => x.decision === 'Clarified' && x.stage === stage?.stage) && <p className="text-xs text-slate-600">The requester has answered your question (see the notes above).</p>}
+                        <label className={label}>Note (required to reject or to flag)
                           <input aria-label={`Note for ${r.number}`} className={input} value={notes[r.id] || ''} maxLength={500} onChange={e => setNotes({ ...notes, [r.id]: e.target.value })} />
                         </label>
-                        <div className="flex gap-2">
-                          <button type="button" disabled={busy} className={`${button} bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700`} onClick={() => run(() => onDecide(r, 'approve', (notes[r.id] || '').trim()), `${r.number} approved.`)}><CheckCircle2 className="w-4 h-4" /> Approve</button>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" disabled={busy} className={`${button} bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700`} onClick={() => run(() => onDecide(r, 'approve', (notes[r.id] || '').trim()), `${r.number} approved and signed.`)}><CheckCircle2 className="w-4 h-4" /> Approve</button>
+                          <button type="button" disabled={busy} className={`${button} text-orange-700 border-orange-200 hover:bg-orange-50`} onClick={() => run(() => onFlag(r, (notes[r.id] || '').trim()), `${r.number} flagged. The requester has been asked.`)}><Flag className="w-4 h-4" /> Flag for clarification</button>
                           <button type="button" disabled={busy} className={`${button} text-rose-700 border-rose-200 hover:bg-rose-50`} onClick={() => run(() => onDecide(r, 'reject', (notes[r.id] || '').trim()), `${r.number} rejected.`)}><XCircle className="w-4 h-4" /> Reject</button>
                         </div>
                       </div>
                     )}
-                    {isOpen(r.status) && mine && !canDecide(user, r) && stage && <p className="text-xs text-slate-500">Waiting for the {stage.label}.</p>}
+                    {r.status === 'Approved' && <button type="button" disabled={busy} className={`${button} bg-slate-800 text-white border-slate-800 hover:bg-slate-900`} onClick={() => download(r)}><Download className="w-4 h-4" /> Download PDF</button>}
+                    {isOpen(r.status) && mine && !canDecide(user, r) && !canClarify(user, r) && <p className="text-xs text-slate-500">{stage ? `Waiting for the ${stage.label}.` : 'Waiting for your answer to the flag.'}</p>}
                     {canCancel(user, r) && <button type="button" disabled={busy} className={button} onClick={() => run(() => onCancel(r), `${r.number} cancelled.`)}><Ban className="w-4 h-4" /> Cancel this requisition</button>}
                   </div>
                 )}

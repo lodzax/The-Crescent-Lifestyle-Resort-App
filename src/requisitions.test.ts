@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALL_ROLES, canAccess } from './permissions';
-import { Requisition, afterApproval, canCancel, canDecide, canSee, firstStatus, requisitionProblem, totalOf } from './requisitions';
+import { Requisition, afterApproval, canCancel, canClarify, canDecide, canFlag, decisionAt, isOpen, statusOfStage, canSee, firstStatus, requisitionProblem, totalOf } from './requisitions';
 
 const line = { description: 'Deep fryer', quantity: 2, unit: 'each', unitCostUSD: 150.5 };
 const good = { title: 'Fryer', department: 'Restaurant', neededBy: '2027-02-01', priority: 'Normal', justification: 'The old one failed', items: [line] };
@@ -55,3 +55,30 @@ test('a requisition needs the details and a value', () => {
 });
 
 test('the total is worked out in cents', () => assert.equal(totalOf([{ quantity: 3, unitCostUSD: 0.1 }, { quantity: 1, unitCostUSD: 1.15 }]), 1.45));
+
+test('an approver may flag at their own step; only the author answers; a flagged requisition cannot be approved', () => {
+  assert.equal(canFlag({ id: 'g', role: 'General Manager' }, req('Awaiting General Manager')), true);
+  assert.equal(canFlag({ id: 'g', role: 'Finance' }, req('Awaiting General Manager')), false);
+  assert.equal(canFlag({ id: 'u1', role: 'General Manager' }, req('Awaiting General Manager', 'u1')), false, 'not your own');
+  const flagged = req('Flagged for clarification');
+  for (const role of ALL_ROLES) assert.equal(canDecide({ id: 'x', role }, flagged), false);
+  assert.equal(canClarify({ id: 'u1' }, flagged), true);
+  assert.equal(canClarify({ id: 'u2' }, flagged), false);
+  assert.equal(canClarify({ id: 'u1' }, req('Awaiting Finance')), false);
+  assert.equal(isOpen('Flagged for clarification'), true);
+  assert.equal(canCancel({ id: 'u1', role: 'Cashier' }, flagged), true);
+});
+
+test('an answered flag goes back to the step that asked', () => {
+  assert.equal(statusOfStage('gm'), 'Awaiting General Manager');
+  assert.equal(statusOfStage('final'), 'Awaiting Accountant or Director');
+});
+
+test('a question or answer is not a decision', () => {
+  const steps = [
+    { stage: 'gm', decision: 'Flagged', byId: 'g', byName: 'G', byRole: 'General Manager', note: 'why?', at: 'a' },
+    { stage: 'gm', decision: 'Clarified', byId: 'u1', byName: 'U', byRole: 'Cashier', note: 'because', at: 'b' },
+  ] as Requisition['steps'];
+  assert.equal(decisionAt({ steps }, 'gm'), undefined);
+  assert.equal(decisionAt({ steps: [...steps, { ...steps[0], decision: 'Approved' }] }, 'gm')?.decision, 'Approved');
+});

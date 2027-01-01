@@ -1,6 +1,6 @@
 # The Crescent Lifestyle: staff training guide
 
-**For version 1.9.0.** This guide is for the person who trains and onboards staff. It walks through every part of the
+**For version 1.9.1.** This guide is for the person who trains and onboards staff. It walks through every part of the
 app step by step, with a screenshot for each step, and ends with a practice day, sign-off checklists and answers to
 common problems.
 
@@ -708,7 +708,13 @@ Every requisition is approved in the same order:
 2. **Finance**
 3. **Accountant or Director** (either one can give the final approval)
 
-Open a requisition to see the steps, who approved each one and their notes. An approver opens the **Needs my approval** tab, reads the request, and presses **Approve** or **Reject**. A rejection needs a reason and ends the requisition. You cannot approve your own request, and a step cannot be skipped. A General Manager's own requisition starts at Finance. The person who raised a requisition can **Cancel** it until it is approved or rejected. Requisitions need a connection to the server.
+Open a requisition to see the steps, who approved each one and their notes. An approver opens the **Needs my action** tab, reads the request, and presses **Approve**, **Flag for clarification** or **Reject**.
+
+- **Approve** signs the step. The approver's name, role and the time appear with a **QR code**, their digital signature. Scan it with a phone camera to open a page that checks it against the Crescent system: a valid code shows who approved, as what, and when; a made-up or altered one fails.
+- **Flag for clarification** asks the person who raised the requisition a question (you must write it). The requisition stops until they answer. The requester sees it under **Needs my action**, types an answer and presses **Send answer**. It then goes back to the approver who asked, who approves (and it moves on to the next approver) or rejects.
+- **Reject** needs a reason and ends the requisition.
+
+You cannot approve, flag or reject your own request, and a step cannot be skipped. A General Manager's own requisition starts at Finance. The person who raised a requisition can **Cancel** it until it is approved or rejected. Once all three steps have approved it, press **Download PDF** to get the requisition with every approval and its QR code signature. Requisitions need a connection to the server.
 
 ## Module 6: Billing and finance
 

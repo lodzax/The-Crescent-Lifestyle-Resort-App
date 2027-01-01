@@ -354,6 +354,14 @@ export default function App() {
     try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/decision`, { decision, note, status: r.status }); }
     finally { await syncRef.current?.refresh(true); }
   };
+  const handleFlagRequisition = async (r: Requisition, note: string) => {
+    try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/flag`, { note, status: r.status }); }
+    finally { await syncRef.current?.refresh(true); }
+  };
+  const handleClarifyRequisition = async (r: Requisition, note: string) => {
+    try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/clarify`, { note }); }
+    finally { await syncRef.current?.refresh(true); }
+  };
   const handleCancelRequisition = async (r: Requisition) => {
     try { await api('POST', `/requisitions/${encodeURIComponent(r.id)}/cancel`, {}); }
     finally { await syncRef.current?.refresh(true); }
@@ -1331,7 +1339,7 @@ export default function App() {
                 )}
 
                 {activeTab === 'requisitions' && currentUser && (
-                  <Requisitions requisitions={requisitions} user={{ id: currentUser.id, name: currentUser.name, role: currentRole }} onSubmit={handleSubmitRequisition} onDecide={handleDecideRequisition} onCancel={handleCancelRequisition} />
+                  <Requisitions requisitions={requisitions} company={company} onFlag={handleFlagRequisition} onClarify={handleClarifyRequisition} user={{ id: currentUser.id, name: currentUser.name, role: currentRole }} onSubmit={handleSubmitRequisition} onDecide={handleDecideRequisition} onCancel={handleCancelRequisition} />
                 )}
 
                 {activeTab === 'expenses' && (

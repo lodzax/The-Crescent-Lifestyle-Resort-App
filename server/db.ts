@@ -67,6 +67,8 @@ const SCHEMA = [
      applied_at BIGINT NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS meta (k VARCHAR(32) PRIMARY KEY, v BIGINT NOT NULL)`,
+  // Secrets the server makes for itself, such as the key that signs requisition approvals. Included in backups so signatures stay valid after a restore.
+  `CREATE TABLE IF NOT EXISTS app_secrets (k VARCHAR(32) PRIMARY KEY, v VARCHAR(128) NOT NULL)`,
   // A manager's approval of a staff discount at a till: single use, for one staff member, and short lived
   `CREATE TABLE IF NOT EXISTS discount_approvals (
      id VARCHAR(64) PRIMARY KEY,
